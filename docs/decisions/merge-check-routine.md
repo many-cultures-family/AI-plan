@@ -66,7 +66,7 @@ PR #38(반려 건 문서 다시 올리기 API)과 PR #49(`prior_info`·`field_an
 
 ## 첫 확인 결과 (2026-11-30)
 
-- 대상: `stepping-stone` main `c5f6372` (PR #83 병합 직후)
+- 대상: `stepping-stone` main `c5f6372` (PR #83 병합 뒤 몇 시간 지나 확인. 그 사이 다른 병합은 없음. 이 절차를 정하기 전이라 병합 직후 확인은 하지 않았음)
 - 실행: 석준영 Mac에서 Claude가 실행 (venv의 ruff 0.17.3은 `requirements.txt` 고정 버전과 같음)
 
 | 명령 | 결과 |
