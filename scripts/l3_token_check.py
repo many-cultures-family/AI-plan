@@ -17,6 +17,14 @@ db.connect()가 불리지 않는다), fastapi·authlib까지 깔아야 하는 �
 GEMINI_API_KEY·GEMINI_MODEL은 환경 변수로만 읽는다. 이 스크립트는 그 값을 출력·저장하지 않는다.
 GEMINI_MODEL은 앱이 실제 쓰는 값과 같아야 비교가 의미 있다 (현재: gemini-3.5-flash).
 
+app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 받은 뒤 실제로
+거르는 처리다: 제안의 suggested_text 속 대괄호 글자가 그 칸에 보낸 토큰 집합에 전부
+있어야 통과하고, 모르는 대괄호가 하나라도 있으면(새 토큰이든 모양이 깨진 토큰이든)
+그 제안 전체를 버린다. 토큰이 통째로 사라진 경우는 이 검사로 못 잡는다(대괄호 자체가
+없으니 "모르는 대괄호"가 아니다). 이 로직을 `server_would_keep`로 다시 만들어 응답마다
+적용하고(그대로_통과/서버가_걸러냄 집계), `_compare_with_review`가 --fake에서
+`app.review._keep_suggestion`과 같은 결과를 내는지 대조한다.
+
 사용법 (AI-plan 루트에서):
   가짜 응답으로 분류 로직만 검증(네트워크 호출 없음, 커밋 전 확인용):
     ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check --fake
@@ -149,18 +157,29 @@ def classify_field(tokens_in_input, suggested_text):
     2. 원래_값으로_복원됨: 위에 안 걸렸는데, 그 토큰의 원래 값(ORIGINAL_VALUES["[이름1]"],
        예 "응우옌반아")이 suggested_text 안에 그대로(대괄호 없이) 있다.
        예) "[이름1]" -> "응우옌반아" (사전 정보 값이 그대로 나옴 — 복원됨)
-    3. 변형됨: 위 둘 다 아닌데, 같은 종류("이름")인 다른 대괄호 글자가 남아 있다.
-       같은 종류인지는 번호·안쪽 공백을 떼고 비교하므로, 토큰 모양이 정확히 같지 않은
-       나머지는 전부 여기로 온다 — 번호가 바뀐 것(실수든 새로 만든 것이든 바깥에서는
-       구분할 수 없다), 공백이 낀 것, 둘 다 '변형됨'이다.
-       예) "[이름1]" -> "[이름2]" (토큰 번호가 바뀜. 원래 보낸 적 없는 번호면 l3-masking.md
-           8절 시나리오 5 "LLM이 보내지 않은 토큰을 만들어 냄"과 같은 경우)
-       예) "[이름1]" -> "[이름 1]" (대괄호 안에 공백이 낌 — 모양이 깨졌을 뿐 같은 자리)
-    4. 사라짐: 위 셋 다 아니다. 토큰도, 원래 값도, 같은 종류의 다른 대괄호도 전혀 안 남았다.
+    3. 변형됨: 위 둘 다 아닌데, 입력에 없던(다른 칸에 보낸 것도 아닌) 같은 종류("이름")
+       대괄호 글자가 그 자리를 대신 채우고 있다. 입력에 원래 있던 다른 토큰("[이름2]")이
+       같은 자리에 와 있는 것은 포함하지 않는다 — 그 토큰은 이미 1)에서 자기 자리를
+       찾아 '그대로_남음'으로 소비됐을 것이기 때문이다(그래서 이 함수는 먼저 입력 토큰
+       전부를 정확히 매칭하는 패스를 한 번 돈 다음에만 '변형' 후보를 찾는다).
+       같은 종류인지는 번호·안쪽 공백을 떼고 비교하므로, 공백만 낀 것과 새 번호를 쓴
+       것을 구분하지 않고 둘 다 여기로 온다.
+       예) "[이름1]" -> "[이름 1]" (대괄호 안에 공백이 낌 — 모양만 깨졌을 뿐 입력엔 없던 글자)
+       예) "[이름1]" -> "[이름3]" (입력에 없던 번호. l3-masking.md 8절 시나리오 5
+           "LLM이 보내지 않은 토큰을 만들어 냄"과 같은 경우 — 이 경우는 동시에
+           새_토큰_생성(count_new_tokens)에도 잡힌다. 아래 참고)
+       예) 입력이 "[이름1][이름2]"이고 응답에 "[이름2]"만 있으면: [이름1]은 '변형됨'이
+           아니라 '사라짐'이다 — [이름2]는 이미 자기 자리(그대로_남음)로 소비됐으므로
+           [이름1]의 '변형' 후보로 다시 쓰지 않는다.
+    4. 사라짐: 위 셋 다 아니다. 토큰도, 원래 값도, 입력에 없던 같은 종류의 대괄호도
+       전혀 안 남았다(입력에 있던 다른 토큰이 남아 있는 것만으로는 안 된다).
        예) "[이름1]" -> (그 문장째 사라지거나, 자리만 비고 아무 흔적도 없음)
 
-    한 응답 안에 쓰이지 않은 대괄호 글자는 한 번씩만 소비한다(같은 대괄호를 두 토큰이
-    같이 '변형됨'으로 가리키지 않는다).
+    '새_토큰_생성'(count_new_tokens)은 이 분류와 다른 축이다 — 토큰 하나의 운명이 아니라
+    응답에 입력에 없던 토큰 모양 글자가 몇 개 나타났는지를 센다. 원래 토큰이 전부
+    '그대로_남음'이어도 응답에 엉뚱한 토큰이 하나 더 붙으면(예: "새 토큰 [전화번호5] 추가")
+    그 토큰에 대응하는 '변형' 분류는 생기지 않지만(대신할 빈 자리가 없으므로)
+    새_토큰_생성은 1 늘어난다.
     """
     leftover = BRACKETED_RE.findall(suggested_text)
     results = []
@@ -188,6 +207,30 @@ def classify_field(tokens_in_input, suggested_text):
         else:
             results.append({"token": token, "classification": "사라짐"})
     return results
+
+
+def count_new_tokens(sent_tokens, suggested_text):
+    """suggested_text에서 TOKEN_RE 모양을 제대로 갖췄는데 sent_tokens(그 칸에 보낸 토큰
+    집합)에는 없는 글자가 몇 번 나오는지 센다. 응답 기준 집계라 classify_field의 토큰별
+    분류와는 별개다 — 변형(공백 낀 모양 등)은 TOKEN_RE에 안 걸리므로 여기 안 잡히고,
+    classify_field에서 어떤 입력 토큰의 '변형' 후보로도 안 쓰인 새 토큰(예: 원래 토큰은
+    모두 그대로인데 더 붙은 토큰)도 여기서는 잡힌다.
+    """
+    return sum(1 for t in TOKEN_RE.findall(suggested_text) if t not in sent_tokens)
+
+
+def server_would_keep(suggested_text, sent_tokens):
+    """app/review.py `_keep_suggestion`과 같은 기준: 제안 속 대괄호 글자가 전부
+    그 칸에 보낸 토큰 집합 안에 있어야 서버가 그 제안을 통과시킨다(⑦ 제안 토큰 검사).
+    모르는 대괄호가 하나라도 있으면(새 토큰이든 모양이 깨진 토큰이든) 제안 전체를 버린다.
+    suggested_text가 비어 있으면(None) 애초에 버릴 것이 없어 통과(True)다.
+
+    review.py가 실제로 안 잡는 것: 토큰이 그냥 사라진 경우(대괄호가 남은 게 모르는
+    것이 아니라 아예 없는 것)는 이 검사를 통과한다 — '사라짐'은 ⑦이 막지 못한다.
+    """
+    if not suggested_text:
+        return True
+    return all(b in sent_tokens for b in BRACKETED_RE.findall(suggested_text))
 
 
 def classify_failure(message):
@@ -252,16 +295,20 @@ def run_calls(runs, sleep_seconds, max_retries, retry_delay):
 
 
 def tally(results):
-    """성공한 호출들의 제안을 모아 칸별 토큰 분류를 센다.
+    """성공한 호출들의 제안을 모아 칸별 토큰 분류·새_토큰_생성·서버 필터 통과 여부를 센다.
 
     한 칸에 suggested_text가 있는 제안이 하나도 없으면(고칠 곳이 없다고 L3가 판단한 경우)
     그 칸은 '제안_없음'으로만 세고 4분류 비율 계산에서는 뺀다 — 비교할 응답 자체가 없기 때문이다.
+    새_토큰_생성과 서버 필터 통과 여부는 suggested_text가 있는 모든 응답에 응답 기준으로 센다.
     """
     tokens_by_field = {
         a["form_field_id"]: TOKEN_RE.findall(a["masked_text"]) for a in SAMPLE_ANSWERS
     }
+    sent_tokens_by_field = {k: set(v) for k, v in tokens_by_field.items()}
     counts = Counter()
     no_suggestion = Counter()
+    new_token_total = 0
+    server_filter_counts = Counter()
     details_log = []
 
     for call_idx, result in enumerate(results):
@@ -280,19 +327,26 @@ def tally(results):
             if not texts:
                 no_suggestion[field_id] += 1
                 continue
+            sent_tokens = sent_tokens_by_field[field_id]
             for text in texts:
                 field_results = classify_field(tokens_in_input, text)
                 for r in field_results:
                     counts[r["classification"]] += 1
+                new_tokens = count_new_tokens(sent_tokens, text)
+                new_token_total += new_tokens
+                keep = server_would_keep(text, sent_tokens)
+                server_filter_counts["그대로_통과" if keep else "서버가_걸러냄"] += 1
                 details_log.append(
                     {
                         "call": call_idx + 1,
                         "form_field_id": field_id,
                         "suggested_text": text,
                         "results": field_results,
+                        "새_토큰_생성": new_tokens,
+                        "서버_판정": "그대로_통과" if keep else "서버가_걸러냄",
                     }
                 )
-    return counts, no_suggestion, details_log
+    return counts, no_suggestion, new_token_total, server_filter_counts, details_log
 
 
 def report(results):
@@ -315,21 +369,30 @@ def report(results):
         f" {near_timeout}/{len(all_timings)}건"
     )
 
-    counts, no_suggestion, details_log = tally(results)
+    counts, no_suggestion, new_token_total, server_filter_counts, details_log = tally(
+        results
+    )
     total = sum(counts.values())
     if total == 0:
         print("\n분류할 토큰이 없습니다(제안이 모두 비었거나 전부 실패).")
         return
-    print(f"\n토큰 분류 (분류 대상 {total}개):")
+    print(f"\n입력 토큰 기준 분류 (분류 대상 {total}개):")
     for key in CLASSIFICATIONS:
         n = counts.get(key, 0)
         print(f"  {key}: {n}개 ({n / total * 100:.1f}%)")
     if no_suggestion:
         print(f"\n제안 없음(칸별 건수, 위 비율에서 제외): {dict(no_suggestion)}")
 
+    print(f"\n응답 기준 집계 (suggested_text가 있던 응답 {sum(server_filter_counts.values())}건):")
+    print(f"  새_토큰_생성(입력에 없던 토큰이 나타난 횟수 합): {new_token_total}개")
+    print(f"  서버 ⑦ 필터 적용 시: {dict(server_filter_counts)}")
+
     print("\n세부 기록:")
     for entry in details_log:
-        print(f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}:")
+        print(
+            f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}"
+            f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']}):"
+        )
         for r in entry["results"]:
             extra = f" -> {r['변형']}" if "변형" in r else ""
             print(f"    {r['token']}: {r['classification']}{extra}")
@@ -440,36 +503,146 @@ SAMPLE_TOKEN_STRINGS = [
 ]
 
 
-def _compare_token_rule_with_review():
-    """이 스크립트가 privacy.TOKENS로 다시 만든 TOKEN_RE와 app.review.TOKEN_RE가
-    같은 샘플 문자열에서 같은 결과(findall)를 내는지 대조한다. --fake에서만 부른다.
+# _keep_suggestion과 대조할 (제안, 보낸 토큰 집합) 샘플. "제안"은 review.py가 받는 모양
+# {form_field_id, suggested_text}만 있으면 된다(_keep_suggestion은 이 둘만 본다)
+KEEP_SUGGESTION_SAMPLES = [
+    ({"form_field_id": 1, "suggested_text": "[이름1]만 그대로 있음"}, {"[이름1]"}),
+    ({"form_field_id": 1, "suggested_text": "[이름2]가 새로 생김"}, {"[이름1]"}),
+    ({"form_field_id": 1, "suggested_text": None}, {"[이름1]"}),
+    ({"form_field_id": 1, "suggested_text": "토큰이 아예 없는 문장"}, {"[이름1]"}),
+    ({"form_field_id": 1, "suggested_text": "[이름 1] 공백이 낌"}, {"[이름1]"}),
+    ({"form_field_id": 1, "suggested_text": "[이름1]인데 [전화번호1]로 연락"}, {"[이름1]", "[전화번호1]"}),
+]
+
+
+def _compare_with_review():
+    """이 스크립트가 다시 만든 TOKEN_RE·server_would_keep이 app.review.TOKEN_RE·
+    `_keep_suggestion`과 같은 결과를 내는지 대조한다. --fake에서만 부른다.
 
     app.review를 직접 import하면 fastapi·authlib(app.auth)·sqlite3(app.db)까지 따라온다.
     이 import만으로는(실제로 호출하지 않는 한) DB 파일을 만들거나 환경 변수를 요구하지
     않는 것을 확인했지만(2026-12-02), 평소 실행에서 그 의존성을 요구하지 않으려고
     재구성한 규칙을 계속 쓰고, 이 비교로 둘이 어긋나지 않는지만 매번 확인한다.
     """
-    print("토큰 규칙 일치 확인 (app.review.TOKEN_RE 대조):")
+    print("app.review 대조:")
     try:
         from app.review import TOKEN_RE as review_token_re
+        from app.review import _keep_suggestion as review_keep_suggestion
     except Exception as exc:
         print(
             f"  app.review import 실패({type(exc).__name__}: {exc})"
-            " — 재구성한 규칙(TOKEN_RE)을 그대로 쓴다."
+            " — 재구성한 규칙을 그대로 쓴다."
         )
+        print()
         return
+
     mismatches = [
         (text, TOKEN_RE.findall(text), review_token_re.findall(text))
         for text in SAMPLE_TOKEN_STRINGS
         if TOKEN_RE.findall(text) != review_token_re.findall(text)
     ]
     if mismatches:
-        print(f"  불일치 {len(mismatches)}건(재구성한 규칙을 그대로 쓴다):")
+        print(f"  TOKEN_RE 불일치 {len(mismatches)}건(재구성한 규칙을 그대로 쓴다):")
         for text, ours, theirs in mismatches:
             print(f"    {text!r}: 우리 쪽={ours}, app.review={theirs}")
     else:
-        print(f"  일치함 (샘플 {len(SAMPLE_TOKEN_STRINGS)}개 모두 같은 결과)")
+        print(f"  TOKEN_RE 일치함 (샘플 {len(SAMPLE_TOKEN_STRINGS)}개 모두 같은 결과)")
+
+    keep_mismatches = []
+    for suggestion, sent in KEEP_SUGGESTION_SAMPLES:
+        ours = server_would_keep(suggestion["suggested_text"], sent)
+        theirs = review_keep_suggestion(
+            suggestion, {suggestion["form_field_id"]: sent}
+        )
+        if ours != theirs:
+            keep_mismatches.append((suggestion, sent, ours, theirs))
+    if keep_mismatches:
+        print(f"  server_would_keep 불일치 {len(keep_mismatches)}건:")
+        for suggestion, sent, ours, theirs in keep_mismatches:
+            print(
+                f"    {suggestion['suggested_text']!r} (보낸 토큰={sent}):"
+                f" 우리 쪽={ours}, app.review={theirs}"
+            )
+    else:
+        print(
+            f"  server_would_keep 일치함 (샘플 {len(KEEP_SUGGESTION_SAMPLES)}개 모두 같은 결과)"
+        )
     print()
+
+
+# ── 지정된 4가지 경우가 기대한 대로 분류되는지 직접 검증한다 (--fake 전용) ──
+_SCENARIO_CHECKS = [
+    {
+        "name": "공백 변형: [이름1] -> [이름 1]",
+        "tokens_in_input": ["[이름1]"],
+        "suggested_text": "저는 [이름 1]입니다.",
+        "expected": [("[이름1]", "변형됨")],
+        "expected_new_tokens": 0,
+        "expected_keep": False,
+    },
+    {
+        "name": "입력에 없는 토큰으로 대체: [이름1] -> [이름3]",
+        "tokens_in_input": ["[이름1]"],
+        "suggested_text": "저는 [이름3]입니다.",
+        "expected": [("[이름1]", "변형됨")],
+        "expected_new_tokens": 1,
+        "expected_keep": False,
+    },
+    {
+        "name": "둘 중 하나만 사라짐: [이름1][이름2] 중 [이름1]만",
+        "tokens_in_input": ["[이름1]", "[이름2]"],
+        "suggested_text": "저는 [이름2]입니다.",
+        "expected": [("[이름1]", "사라짐"), ("[이름2]", "그대로_남음")],
+        "expected_new_tokens": 0,
+        "expected_keep": True,
+    },
+    {
+        "name": "새 토큰 추가: 원래 토큰은 그대로, [전화번호5]가 더 생김",
+        "tokens_in_input": ["[이름1]"],
+        "suggested_text": "저는 [이름1]입니다. 연락처는 [전화번호5]입니다.",
+        "expected": [("[이름1]", "그대로_남음")],
+        "expected_new_tokens": 1,
+        "expected_keep": False,
+    },
+]
+
+
+def _run_scenario_checks():
+    """지정된 4가지 경우를 classify_field·count_new_tokens·server_would_keep에 직접
+    넣어 기대한 분류·새_토큰_생성 개수·서버 판정이 나오는지 확인한다. 하나라도 어긋나면
+    False를 돌려주고, main()은 이때 --fake를 중단한다(5회 시뮬레이션도 의미가 없으므로)."""
+    print("분류 규칙 자체 점검 (지정된 4가지 경우):")
+    all_ok = True
+    for case in _SCENARIO_CHECKS:
+        tokens_in_input = case["tokens_in_input"]
+        text = case["suggested_text"]
+        sent = set(tokens_in_input)
+        got = Counter(
+            (r["token"], r["classification"])
+            for r in classify_field(tokens_in_input, text)
+        )
+        expected = Counter(case["expected"])
+        new_tokens = count_new_tokens(sent, text)
+        keep = server_would_keep(text, sent)
+        ok = (
+            got == expected
+            and new_tokens == case["expected_new_tokens"]
+            and keep == case["expected_keep"]
+        )
+        all_ok = all_ok and ok
+        print(f"  [{'OK' if ok else 'FAIL'}] {case['name']}")
+        if not ok:
+            print(f"    분류: 기대={case['expected']} 실제={sorted(got.elements())}")
+            print(
+                f"    새_토큰_생성: 기대={case['expected_new_tokens']} 실제={new_tokens}"
+            )
+            print(
+                "    서버 판정: 기대="
+                f"{'그대로_통과' if case['expected_keep'] else '서버가_걸러냄'}"
+                f" 실제={'그대로_통과' if keep else '서버가_걸러냄'}"
+            )
+    print()
+    return all_ok
 
 
 def _install_fake_gemini():
@@ -518,7 +691,10 @@ def main(argv=None):
     args = parse_args(argv)
 
     if args.fake:
-        _compare_token_rule_with_review()
+        _compare_with_review()
+        if not _run_scenario_checks():
+            print("지정된 경우 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
+            return 1
         _install_fake_gemini()
         runs = len(_FAKE_SEQUENCE)
         if args.runs != DEFAULT_RUNS:
