@@ -7,8 +7,12 @@ stepping-stone 쪽 파일은 하나도 고치지 않는다 — 이 스크립트�
 
 불러오는 것은 app.llm(Gemini 호출)·app.privacy(TOKENS, 토큰 모양의 출처)뿐이다.
 둘 다 표준 라이브러리만 쓰므로 fastapi·authlib·sqlite 등 서버 전체 의존성을 설치하지
-않아도 돌아간다(app.review는 그 의존성들을 끌어오므로 일부러 불러오지 않는다. 토큰
-정규식은 app.review.TOKEN_RE와 같은 재료(privacy.TOKENS)로 이 파일 안에서 다시 만든다).
+않아도 돌아간다. 토큰 정규식은 app.review.TOKEN_RE와 같은 재료(privacy.TOKENS)로
+이 파일 안에서 다시 만든다 — app.review를 직접 import해 봤더니 DB 생성이나 환경 변수
+요구 같은 부작용은 없었지만(2026-12-02 확인, `from app.review import TOKEN_RE`만으로는
+db.connect()가 불리지 않는다), fastapi·authlib까지 깔아야 하는 요구사항을 보통 실행에서는
+피하려고 재구성한 규칙을 그대로 쓴다. 대신 `--fake` 실행이 app.review.TOKEN_RE를 불러와
+같은 결과를 내는지 매번 대조한다(`_compare_token_rule_with_review`).
 
 GEMINI_API_KEY·GEMINI_MODEL은 환경 변수로만 읽는다. 이 스크립트는 그 값을 출력·저장하지 않는다.
 GEMINI_MODEL은 앱이 실제 쓰는 값과 같아야 비교가 의미 있다 (현재: gemini-3.5-flash).
@@ -129,17 +133,34 @@ CLASSIFICATIONS = ("그대로_남음", "사라짐", "변형됨", "원래_값으�
 
 
 def _token_kind(token):
-    return token.strip("[]").rstrip("0123456789")
+    """대괄호 글자에서 '종류'만 뽑는다. 번호·안쪽 공백은 무시한다("[이름 1]"도 종류는 '이름').
+
+    "[이름1]" -> "이름", "[이름 1]" -> "이름", "[전화번호23]" -> "전화번호".
+    """
+    return token.strip("[]").replace(" ", "").rstrip("0123456789")
 
 
 def classify_field(tokens_in_input, suggested_text):
     """한 칸의 토큰 목록(중복 포함, masked_text에 나온 순서)과 L3가 돌려준 suggested_text를 비교한다.
 
-    분류:
-    - 그대로_남음: 토큰 글자가 변형 하나 없이 그대로 있음
-    - 사라짐: 토큰도, 그 토큰의 원래 값도, 비슷한 대괄호 글자도 안 남음
-    - 변형됨: 같은 종류의 다른 대괄호 글자가 대신 나옴(새 번호를 만들거나 모양이 깨짐)
-    - 원래_값으로_복원됨: 토큰 대신 그 토큰이 가리키던 원래 값(ORIGINAL_VALUES)이 그대로 나옴
+    토큰 하나씩 아래 순서로 판정한다(먼저 맞는 것으로 정한다. 예시는 모두 "[이름1]" 기준):
+
+    1. 그대로_남음: suggested_text에 "[이름1]"과 글자 하나까지 완전히 같은 대괄호 글자가 있다.
+    2. 원래_값으로_복원됨: 위에 안 걸렸는데, 그 토큰의 원래 값(ORIGINAL_VALUES["[이름1]"],
+       예 "응우옌반아")이 suggested_text 안에 그대로(대괄호 없이) 있다.
+       예) "[이름1]" -> "응우옌반아" (사전 정보 값이 그대로 나옴 — 복원됨)
+    3. 변형됨: 위 둘 다 아닌데, 같은 종류("이름")인 다른 대괄호 글자가 남아 있다.
+       같은 종류인지는 번호·안쪽 공백을 떼고 비교하므로, 토큰 모양이 정확히 같지 않은
+       나머지는 전부 여기로 온다 — 번호가 바뀐 것(실수든 새로 만든 것이든 바깥에서는
+       구분할 수 없다), 공백이 낀 것, 둘 다 '변형됨'이다.
+       예) "[이름1]" -> "[이름2]" (토큰 번호가 바뀜. 원래 보낸 적 없는 번호면 l3-masking.md
+           8절 시나리오 5 "LLM이 보내지 않은 토큰을 만들어 냄"과 같은 경우)
+       예) "[이름1]" -> "[이름 1]" (대괄호 안에 공백이 낌 — 모양이 깨졌을 뿐 같은 자리)
+    4. 사라짐: 위 셋 다 아니다. 토큰도, 원래 값도, 같은 종류의 다른 대괄호도 전혀 안 남았다.
+       예) "[이름1]" -> (그 문장째 사라지거나, 자리만 비고 아무 흔적도 없음)
+
+    한 응답 안에 쓰이지 않은 대괄호 글자는 한 번씩만 소비한다(같은 대괄호를 두 토큰이
+    같이 '변형됨'으로 가리키지 않는다).
     """
     leftover = BRACKETED_RE.findall(suggested_text)
     results = []
@@ -392,6 +413,65 @@ _FAKE_SEQUENCE = [
 ]
 
 
+# ── TOKEN_RE 재구성이 app.review.TOKEN_RE와 같은 결과를 내는지 대조한다 (--fake 전용) ──
+# 유효한 모든 종류·여러 자릿수·0/공백/번호 없음 같은 무효 모양·문장 속 토큰 여러 개·
+# 토큰 아닌 대괄호(비슷한 낱말)까지 섞어 findall() 결과를 통째로 비교한다
+SAMPLE_TOKEN_STRINGS = [
+    "[주민등록번호1]",
+    "[외국인등록번호1]",
+    "[전화번호1]",
+    "[이메일1]",
+    "[주소1]",
+    "[이름1]",
+    "[생년월일1]",
+    "[번호1]",
+    "[가림1]",
+    "[이름2]",
+    "[이름10]",
+    "[가림10]",
+    "[이름0]",  # [1-9]로 시작해야 하므로 무효 — 둘 다 매치 안 돼야 같음
+    "[이름 1]",  # 공백이 낌 — 무효
+    "[이름]",  # 번호 없음 — 무효
+    "[주소록1]",  # '주소'로 시작하지만 다른 낱말 — 무효
+    "[은행명1]",  # 알려진 종류가 아님 — 무효
+    "문장 속에 [이름1]과 [전화번호2]가 함께 있다.",
+    "[이름1][전화번호1]",
+    "토큰이 하나도 없는 문장입니다.",
+]
+
+
+def _compare_token_rule_with_review():
+    """이 스크립트가 privacy.TOKENS로 다시 만든 TOKEN_RE와 app.review.TOKEN_RE가
+    같은 샘플 문자열에서 같은 결과(findall)를 내는지 대조한다. --fake에서만 부른다.
+
+    app.review를 직접 import하면 fastapi·authlib(app.auth)·sqlite3(app.db)까지 따라온다.
+    이 import만으로는(실제로 호출하지 않는 한) DB 파일을 만들거나 환경 변수를 요구하지
+    않는 것을 확인했지만(2026-12-02), 평소 실행에서 그 의존성을 요구하지 않으려고
+    재구성한 규칙을 계속 쓰고, 이 비교로 둘이 어긋나지 않는지만 매번 확인한다.
+    """
+    print("토큰 규칙 일치 확인 (app.review.TOKEN_RE 대조):")
+    try:
+        from app.review import TOKEN_RE as review_token_re
+    except Exception as exc:
+        print(
+            f"  app.review import 실패({type(exc).__name__}: {exc})"
+            " — 재구성한 규칙(TOKEN_RE)을 그대로 쓴다."
+        )
+        return
+    mismatches = [
+        (text, TOKEN_RE.findall(text), review_token_re.findall(text))
+        for text in SAMPLE_TOKEN_STRINGS
+        if TOKEN_RE.findall(text) != review_token_re.findall(text)
+    ]
+    if mismatches:
+        print(f"  불일치 {len(mismatches)}건(재구성한 규칙을 그대로 쓴다):")
+        for text, ours, theirs in mismatches:
+            print(f"    {text!r}: 우리 쪽={ours}, app.review={theirs}")
+    else:
+        print(f"  일치함 (샘플 {len(SAMPLE_TOKEN_STRINGS)}개 모두 같은 결과)")
+    print()
+
+
 def _install_fake_gemini():
     state = {"i": 0}
 
@@ -438,6 +518,7 @@ def main(argv=None):
     args = parse_args(argv)
 
     if args.fake:
+        _compare_token_rule_with_review()
         _install_fake_gemini()
         runs = len(_FAKE_SEQUENCE)
         if args.runs != DEFAULT_RUNS:
