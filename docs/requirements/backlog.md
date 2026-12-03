@@ -249,6 +249,7 @@
 - 쉬운 한국어(`ko`) 설명을 함께 둘지 (`WORD-EXPLAIN-API.md` "팀 확인이 필요한 것")
 - 용어 사전 초기 데이터 작성자 (같은 표)
 - L2 호출 20회 한도를 Gemini 무료 한도에 맞춰 조정할지. 무료 한도는 `확인 필요` (같은 표, 항목 2)
+- 용어 사전 베트남어 설명 검증: 검토자를 구하지 못해 검증(t69)을 보류했다. 그동안 사전 설명을 어떻게 다룰지는 `미정` ([`glossary-vi-verification-skipped.md`](../decisions/glossary-vi-verification-skipped.md))
 
 ---
 
