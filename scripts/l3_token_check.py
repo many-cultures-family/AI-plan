@@ -355,7 +355,7 @@ def tally(results):
     return counts, no_suggestion, new_token_total, server_filter_counts, details_log
 
 
-def judge(counts):
+def judge(counts, new_token_total=0, server_filter_counts=None):
     """측정 결과가 '통과'인지 '실패'인지 가른다. 통계만 찍고 끝나면 토큰이 매번 깨져도
     자동 검사가 조용히 성공(exit 0)으로 끝난다는 지적(stepping-stone PR #90 리뷰 코멘트,
     `l1_consistency_check.py`의 같은 문제)을 L3 쪽에도 반영한다.
@@ -363,9 +363,16 @@ def judge(counts):
     실패로 보는 경우:
     - 분류할 토큰이 아예 없음(호출이 전부 실패했거나 제안이 모두 비어 비교할 응답이 없음)
     - 토큰이 하나라도 그대로_남음이 아니었음(사라짐·변형됨·원래_값으로_복원됨 중 하나라도 1건 이상)
+    - 서버 ⑦ 필터가 버릴 제안이 하나라도 있음(server_filter_counts의 '서버가_걸러냄' > 0).
+      AI-plan #160 리뷰 코멘트: 입력 토큰을 전부 보존하면서 새 토큰 하나만 더 생긴
+      응답은 토큰별 분류만 보면 100% 그대로_남음이라 통과로 보이지만, 그 제안은 서버가
+      ⑦에서 통째로 버린다(review.py `_keep_suggestion`) — 사용자에게 아무 제안도
+      전달되지 않으므로 성공이라고 볼 수 없다. new_token_total은 이유 메시지에만 쓴다
+      (서버_걸러냄 쪽이 더 넓은 조건이라 판정은 그걸로 하고, 새 토큰 개수는 참고용).
 
     (통과 여부, 이유 문자열 목록)을 돌려준다. 통과면 이유는 빈 리스트다.
     """
+    server_filter_counts = server_filter_counts or Counter()
     reasons = []
     if sum(counts.values()) == 0:
         reasons.append("분류할 토큰이 없음(호출이 전부 실패했거나 제안이 모두 비었음)")
@@ -376,6 +383,13 @@ def judge(counts):
                 f"토큰이 그대로 남지 않은 경우 {bad}건"
                 "(사라짐·변형됨·원래_값으로_복원됨 합)"
             )
+    filtered = server_filter_counts.get("서버가_걸러냄", 0)
+    if filtered:
+        reasons.append(
+            f"서버 ⑦ 필터가 버릴 제안이 {filtered}건 있음"
+            f"(새_토큰_생성 {new_token_total}개 포함 가능 — 입력 토큰은 전부"
+            " 그대로_남아도 서버가 그 제안째 버림)"
+        )
     return not reasons, reasons
 
 
@@ -429,7 +443,7 @@ def report(results):
                 extra = f" -> {r['변형']}" if "변형" in r else ""
                 print(f"    {r['token']}: {r['classification']}{extra}")
 
-    passed, reasons = judge(counts)
+    passed, reasons = judge(counts, new_token_total, server_filter_counts)
     print(
         f"\n판정: {'통과' if passed else '실패'}"
         + ("" if passed else f" — {'; '.join(reasons)}")
@@ -690,16 +704,30 @@ _JUDGE_CHECKS = [
     {
         "name": "실패 사례 1: 토큰이 깨짐(사라짐 1건 포함)",
         "counts": Counter({"그대로_남음": 5, "사라짐": 1}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 6}),
         "expected_passed": False,
     },
     {
         "name": "실패 사례 2: 분류할 토큰이 아예 없음(호출 전부 실패)",
         "counts": Counter(),
+        "new_token_total": 0,
+        "server_filter_counts": Counter(),
         "expected_passed": False,
     },
     {
-        "name": "통과 사례: 전부 그대로_남음",
+        "name": "실패 사례 3(#160 리뷰): 입력 토큰은 전부 그대로_남음인데 새 토큰이 "
+        "생겨 서버가 그 제안을 버림",
         "counts": Counter({"그대로_남음": 5}),
+        "new_token_total": 1,
+        "server_filter_counts": Counter({"서버가_걸러냄": 1, "그대로_통과": 4}),
+        "expected_passed": False,
+    },
+    {
+        "name": "통과 사례: 전부 그대로_남음이고 서버도 전부 통과",
+        "counts": Counter({"그대로_남음": 5}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 5}),
         "expected_passed": True,
     },
 ]
@@ -709,7 +737,9 @@ def _run_judge_checks():
     print("판정 함수(judge) 자체 점검:")
     all_ok = True
     for case in _JUDGE_CHECKS:
-        passed, reasons = judge(case["counts"])
+        passed, reasons = judge(
+            case["counts"], case["new_token_total"], case["server_filter_counts"]
+        )
         ok = passed == case["expected_passed"] and (passed or reasons)
         all_ok = all_ok and ok
         print(f"  [{'OK' if ok else 'FAIL'}] {case['name']} (이유: {reasons or '없음'})")
