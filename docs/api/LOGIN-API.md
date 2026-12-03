@@ -33,12 +33,12 @@
 | --- | --- |
 | 요청 (경로·방식) | `GET /api/auth/google/callback`. Google이 사용자를 이 주소로 돌려보낸다. 화면이 직접 부르지 않는다 |
 | 입력 | 쿼리 `code`, `state` (Google이 붙임). 사용자가 동의를 거절하면 `error`가 온다 |
-| 출력 (성공) | `302`. 화면 첫 주소(`/`, 업로드 화면)로 보낸다. 서버는 `state`가 세션 값과 같은지 확인하고, `code`를 Google 토큰으로 바꿔 `google_sub`·`email`·`email_verified`를 확인한다. `google_sub`가 같은 `user`가 없으면 새로 만들고(`google_sub`, `email`, `language`, `created_at`), 있으면 `email`만 최신 값으로 바꾼다. 새 사용자의 `language`는 요청의 `Accept-Language` 헤더에서 사용 언어 목록(`DATA-MODEL.md` `user.language`)에 있는 언어 중 q값이 가장 높은 것(같으면 앞에 적힌 것, `q=0`은 제외)으로 정하고, 맞는 것이 없으면 `ko`로 둔다. `vi-VN`처럼 지역이 붙어 있으면 앞부분(`vi`)으로 본다 (`auth.py` `pick_language`). 그 뒤 세션에 `user.id`를 기록한다. Google 토큰은 이 자리에서 쓰고 버린다 |
+| 출력 (성공) | `302`. 화면 첫 주소(`/`, 랜딩 화면 `LandingPage`)로 보낸다. 서버는 `state`가 세션 값과 같은지 확인하고, `code`를 Google 토큰으로 바꿔 `google_sub`·`email`·`email_verified`를 확인한다. `google_sub`가 같은 `user`가 없으면 새로 만들고(`google_sub`, `email`, `language`, `created_at`), 있으면 `email`만 최신 값으로 바꾼다. 새 사용자의 `language`는 요청의 `Accept-Language` 헤더에서 사용 언어 목록(`DATA-MODEL.md` `user.language`)에 있는 언어 중 q값이 가장 높은 것(같으면 앞에 적힌 것, `q=0`은 제외)으로 정하고, 맞는 것이 없으면 `ko`로 둔다. `vi-VN`처럼 지역이 붙어 있으면 앞부분(`vi`)으로 본다 (`auth.py` `pick_language`). 그 뒤 세션에 `user.id`를 기록한다. Google 토큰은 이 자리에서 쓰고 버린다 |
 | 실패 응답 | 로그인 상태를 만들지 않고 `302`로 `/?login_error=<코드>`에 보낸다. 코드: `GOOGLE_LOGIN_CANCELED`(사용자가 거절), `GOOGLE_EMAIL_NOT_VERIFIED`(`email_verified`가 거짓), `GOOGLE_LOGIN_FAILED`(`state` 없음·불일치, `code` 교환 실패, Google 응답 오류, Google 응답에 `sub`·`email`이 없음, 콜백 때 서버에 Google 설정이 없음). 화면은 이 코드로 안내 문장을 만든다 |
 | 권한 (누가 못 하나) | 없음. 단, `state`가 없거나 다르면 위 실패 응답 |
 | 바뀌는 상태 | 작성 건 상태는 바뀌지 않는다. 처음 로그인이면 `user` 행이 생긴다 |
 | 관련 인수 조건 | `backlog.md` US-01 권한, `first-feature.md` 2절 #4 |
-| 화면이 쓰는 곳 | 화면 첫 주소에서 `login_error`를 읽어 업로드 화면 위에 안내 문구 표시 |
+| 화면이 쓰는 곳 | 화면 첫 주소(`/`, 랜딩 화면)에서 `login_error`를 읽어 화면 맨 위에 안내 문구 표시 (`frontend/src/App.jsx`) |
 
 ## 항목 3: 내 정보 (로그인 확인) (스토리: US-01·US-02 권한)
 
