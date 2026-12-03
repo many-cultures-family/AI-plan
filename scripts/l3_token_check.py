@@ -25,6 +25,12 @@ app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 �
 적용하고(그대로_통과/서버가_걸러냄 집계), `_compare_with_review`가 --fake에서
 `app.review._keep_suggestion`과 같은 결과를 내는지 대조한다.
 
+통계만 찍고 끝나면 토큰이 매번 깨져도 자동 검사가 조용히 성공(exit 0)으로 끝난다는
+지적을 받았다(stepping-stone PR #90 리뷰 코멘트, `l1_consistency_check.py`의 같은
+문제). `judge()`가 분류 결과를 보고 통과/실패를 가르고, 실제 호출 경로는 실패 시
+0이 아닌 종료 코드를 돌려준다. `--fake`는 `_run_judge_checks()`로 judge() 자체를
+고정 응답(Counter) 두 가지 실패 사례로 미리 검증한다.
+
 사용법 (AI-plan 루트에서):
   가짜 응답으로 분류 로직만 검증(네트워크 호출 없음, 커밋 전 확인용):
     ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check --fake
@@ -349,6 +355,44 @@ def tally(results):
     return counts, no_suggestion, new_token_total, server_filter_counts, details_log
 
 
+def judge(counts, new_token_total=0, server_filter_counts=None):
+    """측정 결과가 '통과'인지 '실패'인지 가른다. 통계만 찍고 끝나면 토큰이 매번 깨져도
+    자동 검사가 조용히 성공(exit 0)으로 끝난다는 지적(stepping-stone PR #90 리뷰 코멘트,
+    `l1_consistency_check.py`의 같은 문제)을 L3 쪽에도 반영한다.
+
+    실패로 보는 경우:
+    - 분류할 토큰이 아예 없음(호출이 전부 실패했거나 제안이 모두 비어 비교할 응답이 없음)
+    - 토큰이 하나라도 그대로_남음이 아니었음(사라짐·변형됨·원래_값으로_복원됨 중 하나라도 1건 이상)
+    - 서버 ⑦ 필터가 버릴 제안이 하나라도 있음(server_filter_counts의 '서버가_걸러냄' > 0).
+      AI-plan #160 리뷰 코멘트: 입력 토큰을 전부 보존하면서 새 토큰 하나만 더 생긴
+      응답은 토큰별 분류만 보면 100% 그대로_남음이라 통과로 보이지만, 그 제안은 서버가
+      ⑦에서 통째로 버린다(review.py `_keep_suggestion`) — 사용자에게 아무 제안도
+      전달되지 않으므로 성공이라고 볼 수 없다. new_token_total은 이유 메시지에만 쓴다
+      (서버_걸러냄 쪽이 더 넓은 조건이라 판정은 그걸로 하고, 새 토큰 개수는 참고용).
+
+    (통과 여부, 이유 문자열 목록)을 돌려준다. 통과면 이유는 빈 리스트다.
+    """
+    server_filter_counts = server_filter_counts or Counter()
+    reasons = []
+    if sum(counts.values()) == 0:
+        reasons.append("분류할 토큰이 없음(호출이 전부 실패했거나 제안이 모두 비었음)")
+    else:
+        bad = sum(counts.get(k, 0) for k in ("사라짐", "변형됨", "원래_값으로_복원됨"))
+        if bad:
+            reasons.append(
+                f"토큰이 그대로 남지 않은 경우 {bad}건"
+                "(사라짐·변형됨·원래_값으로_복원됨 합)"
+            )
+    filtered = server_filter_counts.get("서버가_걸러냄", 0)
+    if filtered:
+        reasons.append(
+            f"서버 ⑦ 필터가 버릴 제안이 {filtered}건 있음"
+            f"(새_토큰_생성 {new_token_total}개 포함 가능 — 입력 토큰은 전부"
+            " 그대로_남아도 서버가 그 제안째 버림)"
+        )
+    return not reasons, reasons
+
+
 def report(results):
     ok = [r for r in results if r["ok"]]
     failed = [r for r in results if not r["ok"]]
@@ -375,27 +419,36 @@ def report(results):
     total = sum(counts.values())
     if total == 0:
         print("\n분류할 토큰이 없습니다(제안이 모두 비었거나 전부 실패).")
-        return
-    print(f"\n입력 토큰 기준 분류 (분류 대상 {total}개):")
-    for key in CLASSIFICATIONS:
-        n = counts.get(key, 0)
-        print(f"  {key}: {n}개 ({n / total * 100:.1f}%)")
-    if no_suggestion:
-        print(f"\n제안 없음(칸별 건수, 위 비율에서 제외): {dict(no_suggestion)}")
+    else:
+        print(f"\n입력 토큰 기준 분류 (분류 대상 {total}개):")
+        for key in CLASSIFICATIONS:
+            n = counts.get(key, 0)
+            print(f"  {key}: {n}개 ({n / total * 100:.1f}%)")
+        if no_suggestion:
+            print(f"\n제안 없음(칸별 건수, 위 비율에서 제외): {dict(no_suggestion)}")
 
-    print(f"\n응답 기준 집계 (suggested_text가 있던 응답 {sum(server_filter_counts.values())}건):")
-    print(f"  새_토큰_생성(입력에 없던 토큰이 나타난 횟수 합): {new_token_total}개")
-    print(f"  서버 ⑦ 필터 적용 시: {dict(server_filter_counts)}")
-
-    print("\n세부 기록:")
-    for entry in details_log:
         print(
-            f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}"
-            f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']}):"
+            f"\n응답 기준 집계 (suggested_text가 있던 응답 {sum(server_filter_counts.values())}건):"
         )
-        for r in entry["results"]:
-            extra = f" -> {r['변형']}" if "변형" in r else ""
-            print(f"    {r['token']}: {r['classification']}{extra}")
+        print(f"  새_토큰_생성(입력에 없던 토큰이 나타난 횟수 합): {new_token_total}개")
+        print(f"  서버 ⑦ 필터 적용 시: {dict(server_filter_counts)}")
+
+        print("\n세부 기록:")
+        for entry in details_log:
+            print(
+                f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}"
+                f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']}):"
+            )
+            for r in entry["results"]:
+                extra = f" -> {r['변형']}" if "변형" in r else ""
+                print(f"    {r['token']}: {r['classification']}{extra}")
+
+    passed, reasons = judge(counts, new_token_total, server_filter_counts)
+    print(
+        f"\n판정: {'통과' if passed else '실패'}"
+        + ("" if passed else f" — {'; '.join(reasons)}")
+    )
+    return passed, reasons
 
 
 # ── --fake: 네트워크 호출 없이 분류 로직만 검증한다 ──
@@ -645,6 +698,55 @@ def _run_scenario_checks():
     return all_ok
 
 
+# ── judge()가 실패를 실제로 실패로 잡는지 고정 응답(Counter)으로 확인한다 (stepping-stone
+# PR #90 리뷰 코멘트 반영 — 판정 없이 통계만 찍으면 나쁜 결과도 조용히 통과로 끝난다) ──
+_JUDGE_CHECKS = [
+    {
+        "name": "실패 사례 1: 토큰이 깨짐(사라짐 1건 포함)",
+        "counts": Counter({"그대로_남음": 5, "사라짐": 1}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 6}),
+        "expected_passed": False,
+    },
+    {
+        "name": "실패 사례 2: 분류할 토큰이 아예 없음(호출 전부 실패)",
+        "counts": Counter(),
+        "new_token_total": 0,
+        "server_filter_counts": Counter(),
+        "expected_passed": False,
+    },
+    {
+        "name": "실패 사례 3(#160 리뷰): 입력 토큰은 전부 그대로_남음인데 새 토큰이 "
+        "생겨 서버가 그 제안을 버림",
+        "counts": Counter({"그대로_남음": 5}),
+        "new_token_total": 1,
+        "server_filter_counts": Counter({"서버가_걸러냄": 1, "그대로_통과": 4}),
+        "expected_passed": False,
+    },
+    {
+        "name": "통과 사례: 전부 그대로_남음이고 서버도 전부 통과",
+        "counts": Counter({"그대로_남음": 5}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 5}),
+        "expected_passed": True,
+    },
+]
+
+
+def _run_judge_checks():
+    print("판정 함수(judge) 자체 점검:")
+    all_ok = True
+    for case in _JUDGE_CHECKS:
+        passed, reasons = judge(
+            case["counts"], case["new_token_total"], case["server_filter_counts"]
+        )
+        ok = passed == case["expected_passed"] and (passed or reasons)
+        all_ok = all_ok and ok
+        print(f"  [{'OK' if ok else 'FAIL'}] {case['name']} (이유: {reasons or '없음'})")
+    print()
+    return all_ok
+
+
 def _install_fake_gemini():
     state = {"i": 0}
 
@@ -695,12 +797,19 @@ def main(argv=None):
         if not _run_scenario_checks():
             print("지정된 경우 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
             return 1
+        if not _run_judge_checks():
+            print("판정 함수 자체 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
+            return 1
         _install_fake_gemini()
         runs = len(_FAKE_SEQUENCE)
         if args.runs != DEFAULT_RUNS:
             print("--fake 모드는 --runs를 무시하고 가짜 응답 개수(5회)만큼 돌립니다.")
         print(f"[가짜 응답 모드] 실제 Gemini 호출 없음. 분류 로직 검증 {runs}회 예정\n")
         results = run_calls(runs, 0, 0, 0)
+        # 아래 5회 시뮬레이션은 일부러 '깨진' 응답을 섞어 뒀으므로(사라짐·변형됨·복원됨
+        # 사례) report()가 찍는 판정은 실패로 나오는 게 정상이다 — 분류 로직이 그 깨진
+        # 사례를 올바르게 잡아내는지 보는 것이지, 이 가짜 실행 자체의 성패가 아니다.
+        # --fake의 성패는 위 _run_scenario_checks·_run_judge_checks로만 가른다.
         report(results)
         return 0
 
@@ -728,7 +837,10 @@ def main(argv=None):
     )
 
     results = run_calls(args.runs, args.sleep, args.max_retries, args.retry_delay)
-    report(results)
+    passed, reasons = report(results)
+    if not passed:
+        print(f"\n판정 실패로 비정상 종료합니다 — {'; '.join(reasons)}", file=sys.stderr)
+        return 1
     return 0
 
 
