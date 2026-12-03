@@ -1,12 +1,12 @@
 # LLM 제공자 변경과 미결정 안건 4건
 
 - 작성일: 2026-12-03
-- 결정일: 확인 필요
-- 결정 방법: 확인 필요
-- 참석자: 확인 필요
+- 결정일: 2026-12-03
+- 결정 방법: 리더 결정 (팀에 공지 후 이견이 없으면 확정)
+- 참석자: 박승목
 - 기록: 박승목 (tmdahr). 코드 근거 줄 번호는 `stepping-stone` main(`c6010cf`, PR #91 병합 뒤) 기준, 문서 근거 줄 번호는 이 저장소 main(`4b246f8`) 기준으로 열어 확인함
 
-> 이 문서는 결정 전 안건 기록이다. 안건마다 후보와 영향만 정리하고, 결정 칸은 `미정`으로 둔다. 예외는 안건 1 b(모델명)로, 리더 결정을 기록했다. 결정은 팀이 한다 (`CLAUDE.md` 맡기지 않는 것 1번 "최종 결정").
+> 이 문서는 안건 4건의 후보와 영향, 리더 결정을 기록한다. 정하지 않은 칸은 `미정`으로 둔다 (안건 3, 1 g temperature 등). 결정은 팀이 한다 (`CLAUDE.md` 맡기지 않는 것 1번 "최종 결정").
 
 > `stepping-stone` main 상태 주의: PR #91이 PR #86(t54 선택 서술형 칸 화면)과 PR #90(t56 L1 재현 테스트)을 되돌렸다. 그래서 아래 근거에서 t54 화면 코드와 t56 테스트는 main에 없고, 되돌리기 전 커밋(`b2e0b9c`, `ada8b6c`)을 따로 적는다.
 
@@ -16,11 +16,13 @@
 
 팀은 Gemini 키 대신 OpenAI 키를 쓰기로 했고, 박승목은 그 키로 호출이 성공하는 것을 확인했다. 그런데 서버 코드, 테스트, 문서는 모두 Gemini 호출 방식과 Gemini 무료 티어를 전제로 쓰여 있다. 바꾸려면 아래 a~g를 각각 정해야 한다.
 
+선생님이 이 키를 쓰라고 하셔서 OpenAI를 쓴다.
+
 OpenAI로 확인한 호출:
 
 | 대상 | 확인한 것 |
 | --- | --- |
-| 키 연결 | 호출이 성공하는 것만 확인함 (확인한 사람 박승목, 사용한 모델과 날짜는 확인 필요) |
+| 키 연결 | 호출이 성공하는 것만 확인함 (확인한 사람 박승목). 사용한 모델과 날짜: 확인 안 함 |
 | L1 (입력 항목 추론) | 확인 안 함 |
 | L2 (쉬운 풀이) | 확인 안 함 |
 | L3 (서술형 검토) | 확인 안 함 |
@@ -99,7 +101,7 @@ OpenAI로 확인한 호출:
 
 어느 쪽이든 110~138행 테스트는 요청 본문(`generationConfig`)과 응답 모양(`candidates`)을 직접 확인하므로, 요청·응답 형식을 OpenAI 방식으로 바꾸면 이 테스트는 이름과 관계없이 바뀌어야 한다.
 
-결정: `미정`
+결정: `_call_llm`으로 변경
 
 #### b. 모델명
 
@@ -161,7 +163,7 @@ OpenAI로 확인한 호출:
 
 `CLAUDE.md` 44행은 이름 확정을 "확인 필요"로 두고 있다.
 
-결정: `미정`
+결정: `OPENAI_API_KEY`, `OPENAI_MODEL`
 
 #### d. 비용 상한과 키 공유 방식
 
@@ -194,7 +196,7 @@ OpenAI로 확인한 호출:
 | 둘 다 유지 | 코드·테스트 변경 없음. 비용 상한(d)과 맞는지는 확인 필요 |
 | 비용 상한에 맞춰 조정 | 상수 2개와 관련 테스트, `WORD-EXPLAIN-API.md` 50행, `REVIEW-PRIVACY-API.md` 75행을 바꿔야 한다. 한 작성 건의 호출 비용은 확인 필요 |
 
-결정: `미정`
+결정: 20회(L2)와 5회(L3)를 그대로 유지
 
 #### f. 개인정보 처리
 
@@ -243,6 +245,8 @@ OpenAI 데이터 이용·보관 정책: 확인하지 않음
 | 쓸 OpenAI 모델이 temperature를 받는지 | 확인 필요 (1 b 표) |
 | 위 측정(L1 재현, L3 토큰 보존)을 OpenAI로 다시 잴지, 언제 | `미정` |
 
+결정: Gemini 기준 결과는 OpenAI 재측정(t75) 전까지 효력이 없다. temperature 조정 여부는 t75 뒤에 정한다 (`미정`)
+
 ## 안건 2. `form_field.required`가 NULL인 서술형 칸의 처리
 
 ### 왜 결정이 필요한가
@@ -286,7 +290,9 @@ OpenAI 데이터 이용·보관 정책: 확인하지 않음
 | 명세 | `REVIEW-PRIVACY-API.md` 항목 3에 NULL 처리 문장 추가 여부 | 같음 | `FIELD-CHECK-API.md`의 L1 응답 처리, `REQUIRED_MISSING` 설명 |
 | 남는 위험 | 실제로는 선택인 칸이 NULL로 저장되면 비워 둘 수 없다. 다만 3번 이유로 그 칸은 확정 단계에서 먼저 막힌다 | 실제로는 필수인 칸이 NULL이면 비워도 통과해 R9 "필수 항목이 모두 입력"(`03-rules-states-llm.md` 20행)을 어길 수 있다 | L1이 `required`를 자주 빠뜨리면 거절이 늘거나, 서버가 정해 넣은 값이 틀릴 수 있다. 빠뜨리는 빈도는 확인 필요 |
 
-결정: `미정`
+결정: 필수로 본다 (지금 서버와 화면 동작 유지)
+
+결정 근거: 정상 API 흐름으로 NULL인 서술형 칸이 검토 단계까지 가는 경로를 찾지 못했다 (위 "NULL이 생기는 경로" 3번)
 
 ## 안건 3. 빈 선택 서술형 칸 안내 문구
 
@@ -338,7 +344,7 @@ t54가 제안한 문구 (되돌리기 전 `b2e0b9c`, 지금 main에는 없음):
 | 베트남어 등 다른 언어 | 검토 화면에 언어별 표가 없어 어느 안이든 한국어로만 나온다. 다른 언어로 보여 줄지는 `미정` | 같음 | 같음 |
 | 사용자가 이해하는지 | 확인 필요 (이주 사용자에게 읽혀 본 적 없음) | 확인 필요 | 확인 필요 |
 
-결정: `미정`
+결정: `미정`. 되돌려진 #86(t54) 처리가 정해져야 화면에 들어갈 문구를 정할 수 있다
 
 ## 안건 4. US-07(작성 건 취소)을 필수로 올릴지
 
@@ -374,53 +380,38 @@ t54가 제안한 문구 (되돌리기 전 `b2e0b9c`, 지금 main에는 없음):
 | 인수 조건 | 그대로 | 필수 스토리로서 인수 조건(`backlog.md` 176~180행)을 다시 볼지는 팀이 정하고 팀이 직접 쓴다 (`CLAUDE.md`) |
 | 첫 데모 9단계 | 시연에서 "기록만 보여 준다"(`mvp-scope.md` 57행) | 시연에서 취소 동작을 보여 줄 수 있음 |
 
-결정: `미정`
+결정: 선택 유지
 
 ## 이 결정으로 바뀔 수 있는 것
 
-후속 태스크 번호(t61, t68, t73, t77, t78, t79, t80, t81)가 각각 무엇을 맡는지는 이 저장소에서 찾지 못했다. 아래 표의 태스크 칸은 연결이 확인되면 채운다. 담당자는 이 문서에서 정하지 않는다.
+담당자는 이 문서에서 정하지 않는다.
 
 | 안건 | 고칠 곳 | 후속 태스크 |
 | --- | --- | --- |
-| 1 a~c, g | `stepping-stone` `backend/app/llm.py` (호출 함수, 응답 스키마 3개, 환경변수) | 확인 필요 |
-| 1 a, c | `stepping-stone` `backend/tests/test_llm.py`, `test_f05_explanations.py` (테스트 PR 먼저) | 확인 필요 |
-| 1 c | `stepping-stone` `backend/.env.example` 13~16행, 이 저장소 `scripts/l3_token_check.py` | 확인 필요 |
-| 1 전체 | `CLAUDE.md` 11·44·106행, `docs/STACK.md` 22·33·38·41·71·74·75행, `docs/SETUP-PLAN.md` 36·95·114행 | 확인 필요 |
-| 1 전체 | `docs/api/FIELD-CHECK-API.md`, `REVIEW-PRIVACY-API.md`, `WORD-EXPLAIN-API.md`의 Gemini 줄 | 확인 필요 |
-| 1 f | `docs/privacy/data-flow.md`, `l3-masking.md`, `pii-items.md` | 확인 필요 |
-| 1 전체 | `docs/domain/LLM-comparison.md` 241·334행, `docs/requirements/backlog.md` 251행 | 확인 필요 |
-| 1 e | `explanations.py` 24행, `review.py` 22행, `WORD-EXPLAIN-API.md` 50·121행, `REVIEW-PRIVACY-API.md` 75행 | 확인 필요 |
-| 2 | `stepping-stone` `review.py` 185~190·244~246행 또는 `llm.py` 131~133행·`fields.py` 86~89행·105행부터, `test_us05_review_request.py` 307행 | 확인 필요 |
-| 2, 3 | `stepping-stone` `frontend/src/hooks/useAnswerReview.js`, `AnswerReviewPage.jsx`, `AnswerReviewCard.jsx` (t54를 다시 넣을지 포함) | 확인 필요 |
-| 3 | `l1-direction-and-optional-long-text.md` 74행, `optional-longtext-review.md` "아직 정하지 않은 것" | 확인 필요 |
-| 4 | `docs/decisions/mvp-scope.md` 22~26·57행, `docs/requirements/backlog.md` 169·183행 | 확인 필요 |
+| 1 a~c | `stepping-stone` `backend/app/llm.py` (호출 함수 `_call_llm`, 응답 스키마 3개, 환경변수 `OPENAI_API_KEY`·`OPENAI_MODEL`) | t80 (호출 구현) |
+| 1 a, c | `stepping-stone` `backend/tests/test_llm.py`, `test_f05_explanations.py` (테스트 PR 먼저) | t81 (테스트 변경) |
+| 1 c | `stepping-stone` `backend/.env.example` 13~16행 | t79 (`.env.example`) |
+| 1 c | 이 저장소 `scripts/l3_token_check.py` 17~18행 | 확인 필요 |
+| 1 전체 | `CLAUDE.md` 11·44·106행, `docs/STACK.md` 22·33·38·41·71·74·75행, `docs/SETUP-PLAN.md` 36·95·114행 | t78 (문서 표기 정리) |
+| 1 전체 | `docs/api/FIELD-CHECK-API.md`, `REVIEW-PRIVACY-API.md`, `WORD-EXPLAIN-API.md`의 Gemini 줄 | t78 (문서 표기 정리) |
+| 1 f | `docs/privacy/data-flow.md`, `l3-masking.md`, `pii-items.md` | t78 (문서 표기 정리) |
+| 1 전체 | `docs/domain/LLM-comparison.md` 241·334행, `docs/requirements/backlog.md` 251행 | t78 (문서 표기 정리) |
+| 1 e | `explanations.py` 24행, `review.py` 22행 | 변경 없음 (한도 유지) |
+| 1 g | L1 재현, L3 토큰 보존 측정을 OpenAI로 다시 잼 | t75 (실측) |
+| 1 g | `stepping-stone` `backend/app/llm.py` 프롬프트 (163~171행, 199행부터) | t70 (프롬프트 보정) |
+| 2 | 결정이 "필수로 본다"이므로 서버·화면·테스트 변경 없음 | 없음 (t68, t77은 필요 없음) |
+| 3 | `stepping-stone` `frontend/src/hooks/useAnswerReview.js`, `AnswerReviewPage.jsx`, `AnswerReviewCard.jsx`, `l1-direction-and-optional-long-text.md` 74행, `optional-longtext-review.md` "아직 정하지 않은 것" | t73 (되돌려진 t54 처리 뒤) |
+| 4 | 변경 없음 | 없음 |
 
 ## 아직 정하지 못한 것
 
 확인 필요 (값을 알아내야 하는 것):
 
-- 키 연결 확인에 쓴 모델과 날짜 (안건 1 표). L1·L2·L3는 OpenAI로 확인 안 함
-- 1 b 결정일
-- gpt-5.5 이후 모델과 gpt-6 계열의 사양·가격 (1 b)
-- gpt-5.4-mini가 temperature를 받는지, 지금 Gemini 스키마를 구조화 응답에 그대로 쓸 수 있는지 (1 b, 1 g)
-- gpt-5.4-mini의 베트남어·한국어 품질 (1 b, t75 실측 전)
 - 월 비용 상한과 키 공유 조건 (1 d, 확인하지 않음)
-- 한 작성 건의 호출 비용, 지금 한도(20회·5회)가 비용 상한과 맞는지 (1 e)
 - OpenAI 데이터 이용·보관 정책, 질문 1~7의 답과 출처 (1 f, 확인하지 않음)
-- L1이 `required`를 빠뜨리는 빈도 (2 C)
-- 안내 문구를 이주 사용자가 이해하는지, "선택 칸"이라는 말을 화면이 설명하는지 (3)
-- US-07을 필수로 올릴 때 더 필요한 코드가 있는지 (4 B)
-- 후속 태스크 t61·t68·t73·t77·t78·t79·t80·t81의 내용과 위 고칠 곳의 연결
-- 결정일, 결정 방법, 참석자
+- gpt-5.4-mini가 temperature를 받는지, 지금 Gemini 스키마를 구조화 응답에 그대로 쓸 수 있는지 (1 b, 1 g)
 
 미정 (팀이 정할 것):
 
-- 1 a 호출 함수 이름
-- 1 b L1·L2·L3에 같은 모델을 쓸지
-- 1 c 환경변수 이름
-- 1 d 비용 상한과 키 공유 방식
-- 1 e 호출 한도 유지·조정
-- 1 g temperature 조정 여부, L1 재현·L3 토큰 보존을 OpenAI로 다시 잴지와 시기
-- 2 `required` NULL 처리 (A/B/C)
-- 3 빈 선택 칸 안내 문구 (A/B/C), 검토 화면 문구를 다른 언어로 보여 줄지
-- 4 US-07 선택 유지 / 필수로 올림
+- 1 g temperature 조정 여부 (t75 뒤에 정함)
+- 3 빈 선택 칸 안내 문구 (되돌려진 #86(t54) 처리가 정해진 뒤)
