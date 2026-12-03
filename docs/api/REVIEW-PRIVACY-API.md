@@ -67,19 +67,20 @@
 | 전제 단계 | `step`=`review` |
 | 입력 | `{"answers": [{"form_field_id": 31, "masked_text": "저는 [이름1]입니다. ...", "tokens": ["[이름1]", "[전화번호1]"]}]}` — 브라우저가 ①~③을 마친 **가린 답변**과 쓴 토큰 **이름** 목록. 토큰 값(대응표)은 보내지 않는다 (`l3-masking.md` 4절, 5절 ④) |
 | 입력 검사 | ① `form_field_id`가 이 작성 건의 서술형 칸이 아니면 `404 FIELD_NOT_FOUND` (`FIELD-CHECK-API.md`·`VIRTUAL-FORM-API.md`와 같은 코드). ② **이 작성 건의 서술형 칸이 하나도 빠짐없이, 한 번씩만** 들어 있어야 한다 — 서버가 `form_field`에서 `format_code`=`long_text`인 칸 목록을 직접 읽어 비교한다. 빠졌거나 겹치면 L3도 재검사도 하지 않고 `400 ANSWERS_INCOMPLETE`, 본문 `{"detail": {"code": "ANSWERS_INCOMPLETE", "field_ids": [빠진 칸]}}`. 화면이 칸을 빼고 보내 재검사(⑤)를 건너뛰는 것을 막는다. ③ 본문 모양이 틀렸거나 `tokens`에 `[종류N]`·`[가림N]` 모양이 아닌 값이 있으면 `400 INVALID_REVIEW_REQUEST` (본문 형식 오류를 `422` 대신 `400`으로 받는 `INVALID_FLAGGED_FIELD_IDS`에 맞춤) |
-| 빈 답변 | `masked_text`가 비었거나 공백뿐이면 `400 ANSWER_EMPTY` (기존 코드와 같음, US-05 실패·거절 인수 조건) |
+| 빈 답변 | `masked_text`가 비었거나 공백뿐인 답변을 칸의 `form_field.required`로 나눈다 (`docs/decisions/optional-longtext-review.md`, 서버 `review.py`). **필수 칸**이면 L3를 부르지 않고 `400 ANSWER_EMPTY` (US-05 실패·거절 인수 조건). **선택 칸**(`required`=0)이면 거절하지 않고 그 칸만 L3에 보내지 않는다. `required`가 비어 있는(NULL) 칸은 어떻게 볼지 아직 정하지 않아 서버와 화면 모두 필수로 본다. 화면은 지금처럼 서술형 칸을 모두 보내고(② 검사 유지), 빈 선택 칸은 빈 `masked_text`로 보낸다 |
+| 모두 빈 선택 칸이면 | 빈 선택 칸을 빼고 남은 답변이 없으면 ⑤·L3 없이 `200 {"suggestions": []}`를 돌려주고 `reviewed_at`을 채운다. `review_count`는 세지 않는다. 이 처리가 아래 호출 횟수 검사보다 먼저라서, 5회를 다 쓴 작성 건도 답변을 모두 비운 선택 칸만 남았으면 검토를 마칠 수 있다 (화면도 이때 검토 요청 버튼을 다시 켠다) |
 | ⑤ 다시 검사 | 토큰을 지운 답변에 OCR 마스킹과 **같은 규칙 한 벌**(`masking.py` `detect_pii`)을 돌린다. 하나라도 걸리면 **L3를 부르지 않고** `422 PII_REMAINING`, 본문 `{"detail": {"code": "PII_REMAINING", "field_ids": [31]}}` (`l3-masking.md` 5절. 코드 옆에 목록을 싣는 `FIELDS_INVALID` 방식에 맞춤). 걸린 글자·위치는 돌려주지 않는다 |
 | ⑥ L3에 보내는 것 | 가린 답변, 칸 `label`·`guide_text`(서버 값), `user.language`, "토큰은 바꾸지 말고 그대로 둘 것, 토큰 안의 값을 짐작하지 말 것" 지시 (`03` 3-4 L3, `l3-masking.md` 5절 ⑥) |
 | L3에 보내지 않는 것 | 답변 원문, 토큰 대응표, 사전 정보 — 셋 다 서버에 오지 않는다 |
 | ⑦ 제안 검사 | 제안의 고친 문장에 **보낸 목록에 없는 토큰**이 있거나 토큰 글자가 바뀌었으면 그 제안을 버린다. 토큰이 빠진 제안은 둔다. 버린 개수만 로그에 남긴다 (`l3-masking.md` 5절 ⑦) |
-| 호출 횟수 제한 | 제안을 저장하지 않으므로 **부를 때마다 L3를 다시 호출한다.** 작성 건 하나에 **5회**까지 받고, 넘으면 L3를 부르지 않고 `409 REVIEW_LIMIT_EXCEEDED` (작성 건 누적 제한을 `409`로 주는 F-02 `REANALYSIS_LIMIT_EXCEEDED`(3회)에 맞춤. 서술형은 답변을 고칠 때마다 다시 검토해야 해서 2회 더 둠). 횟수는 `draft.review_count`(정수, 처음 0)로 센다 — 개인정보가 아니므로 서버에 둬도 결정과 어긋나지 않는다. `DATA-MODEL.md` 반영은 PM. ⑤에서 거절되거나 L3 호출이 실패한 경우는 세지 않는다 |
-| 검토 완료 기록 | ⑤를 통과하고 L3 응답을 받으면 `draft.reviewed_at`에 시각을 남긴다. 항목 5는 이 값이 없으면 받지 않는다. 답변 내용은 남기지 않고 "서버 재검사를 거친 검토가 있었다"는 사실만 남기므로 서버 미저장 결정과 어긋나지 않는다. `DATA-MODEL.md` 반영은 PM |
+| 호출 횟수 제한 | 제안을 저장하지 않으므로 **부를 때마다 L3를 다시 호출한다.** 작성 건 하나에 **5회**까지 받고, 넘으면 L3를 부르지 않고 `409 REVIEW_LIMIT_EXCEEDED` (작성 건 누적 제한을 `409`로 주는 F-02 `REANALYSIS_LIMIT_EXCEEDED`(3회)에 맞춤. 서술형은 답변을 고칠 때마다 다시 검토해야 해서 2회 더 둠). 횟수는 `draft.review_count`(정수, 처음 0)로 센다 — 개인정보가 아니므로 서버에 둬도 결정과 어긋나지 않는다. `DATA-MODEL.md` 반영은 PM. ⑤에서 거절되거나 L3 호출이 실패한 경우, 모두 빈 선택 칸이라 L3를 부르지 않은 경우는 세지 않는다 |
+| 검토 완료 기록 | ⑤를 통과하고 L3 응답을 받으면(또는 위 '모두 빈 선택 칸이면'·아래 '서술형 칸이 없으면'처럼 L3 없이 마치면) `draft.reviewed_at`에 시각을 남긴다. 항목 5는 이 값이 없으면 받지 않는다. 답변 내용은 남기지 않고 "서버 재검사를 거친 검토가 있었다"는 사실만 남기므로 서버 미저장 결정과 어긋나지 않는다. `DATA-MODEL.md` 반영은 PM |
 | 출력 (성공) | `200`. `{"suggestions": [{"form_field_id", "kind", "suggested_text", "explanation"}]}`. `kind`는 `맞춤법`/`문법`/`질문 의도`/`보충` (`DATA-MODEL.md` `review_suggestion.kind`). **`id`·`decision`은 없다** — 저장하지 않으므로 행 번호가 없고, 결정은 브라우저가 들고 있는다. 화면은 배열 순서로 구분한다. `suggested_text`의 토큰은 브라우저가 되돌린다(⑧) |
 | 서술형 칸이 없으면 | 서버가 읽은 **이 작성 건의 서술형 칸이 0개일 때만** `answers: []`를 받고, L3를 부르지 않고 `200 {"suggestions": []}` (기존 코드와 같음). 이때도 검토를 마친 것으로 보고 `reviewed_at`을 채운다. 서술형 칸이 있는데 `[]`를 보내면 위 ②로 `400 ANSWERS_INCOMPLETE` |
 | 실패 응답 | `400 ANSWER_EMPTY`, `400 ANSWERS_INCOMPLETE`, `400 INVALID_REVIEW_REQUEST`, `404 FIELD_NOT_FOUND`, `409 REVIEW_LIMIT_EXCEEDED`, `422 PII_REMAINING`, `502 LLM_CALL_FAILED`(기존과 같음), 그 외 공통 규칙 |
 | 바뀌는 상태 | 바뀌지 않는다 (`수정` 유지, `03` 3-4 L3 "이어지는 상태 전이") |
 | 권한 | 로그인한 본인만 |
-| 관련 인수 조건 | US-05 (실패·거절) 빈 답변 거절, (LLM이 있으면) 사람이 확인하기 전 상태 안 바뀜·개인정보 안 보냄 |
+| 관련 인수 조건 | US-05 (실패·거절) 빈 답변 거절(필수 칸만. 선택 칸은 위 '빈 답변'), (LLM이 있으면) 사람이 확인하기 전 상태 안 바뀜·개인정보 안 보냄 |
 | 화면이 쓰는 곳 | `DESIGN.md` 서술형 검토 ('검토 받기' 버튼 → 감지 모달 → 제안 목록) |
 
 ## 항목 4: 감지 규칙 목록 (기능 ID: F-07 / 스토리: US-05)
