@@ -117,5 +117,5 @@ GET /api/drafts/1/document/text
 | --- | --- | --- |
 | **F-05 스토리·인수 조건 작성** (`backlog.md`) | 이 문서의 실패 응답(사전 없음, 가린 글자 밖, 개인정보 남음, 호출 한도)을 실패·거절 조건 후보로 쓸 수 있다 | 팀 / 가장 먼저 |
 | 쉬운 한국어(`ko`) 설명을 함께 둘지 | 두지 않는다 — `VIETNAMESE-SCOPE.md`가 "한국어 → 베트남어"로만 정했다. `DATA-MODEL.md` `user.language` 목록과 `PRD.md` 8절 "언어 수"를 이에 맞게 고친다 | 팀 → PM 반영 |
-| 용어 사전 초기 데이터 작성자 | 샘플 신청서 용어부터 시작해 대상 분야(체류·국적, 가족관계등록, 자녀·복지) 공식 빈 서식 용어로 넓힌다 (`mvp-scope.md` 40행, `VIETNAMESE-SCOPE.md`) | 팀 / 구현 전 |
+| 용어 사전 초기 데이터 작성자 | 샘플 신청서 용어부터 시작해 대상 분야(체류·국적, 가족관계등록, 자녀·복지) 공식 빈 서식 용어로 넓힌다 (`mvp-scope.md` 40행, `VIETNAMESE-SCOPE.md`)<br>베트남어 설명 검증(t69)은 검토자를 구하지 못해 보류했다 ([`glossary-vi-verification-skipped.md`](../decisions/glossary-vi-verification-skipped.md)) | 팀 / 구현 전 |
 | Gemini 무료 한도에 맞춰 20회 한도를 조정 | 한도 확인 뒤 조정 (`확인 필요`) | 개발자 / L2 동작 확인 때 |
