@@ -128,11 +128,12 @@
 | # | 모델 | 값 (필드=값) | 용도 (어느 스토리·화면) |
 | --- | --- | --- | --- |
 | 1 | `input_format` | ① code=`phone`, label=전화번호, pattern=`^010-\d{4}-\d{4}$`, example=`010-0000-0000` / ② code=`date`, label=날짜, pattern=`^\d{4}\.\d{2}\.\d{2}$`, example=`YYYY.MM.DD` / ③ code=`name`, label=이름, pattern=`^.{1,50}$`, example=`홍길동` / ④ code=`long_text`, label=서술형, pattern=(없음) | US-02 허용 목록 검증, US-04 형식 오류 |
-| 2 | `user` + 사전 정보(브라우저, 서버 테이블 아님) | user: google_sub=`test-sub-0001`, email=`tester@example.com`, language=`vi` / 사전 정보: (info_key=`name`, format_code=`name`, value=`테스트 사용자`), (info_key=`birth_date`, format_code=`date`, value=`1990.01.01`), (info_key=`phone`, format_code=`phone`, value=`010-0000-1234`) — 모두 가짜 값. 사전 정보 값을 브라우저 테스트 입력으로 쓸지는 `확인 필요` | US-01 로그인 사용자, US-04 사전 정보 입력·불러오기 |
+| 2 | `user` + 사전 정보(브라우저, 서버 테이블 아님) | user: google_sub=`test-sub-0001`, email=`tester@example.com`, language=`vi` / 사전 정보 (**브라우저 테스트 입력, 서버 시드 아님**): (info_key=`name`, format_code=`name`, value=`테스트 사용자`), (info_key=`birth_date`, format_code=`date`, value=`1990.01.01`), (info_key=`phone`, format_code=`phone`, value=`010-0000-1234`) — 모두 가짜 값. 사전 정보 값을 브라우저 테스트 입력으로 쓸지는 `확인 필요` | US-01 로그인 사용자, US-04 사전 정보 입력·불러오기 |
 | 3 | `draft` + `document` | draft: status=`수정`, step=`field_check`, fields_confirmed_at=(비어 있음), reanalysis_count=0 / document: 방과후학교 신청서 샘플(빈 양식), mime_type=`application/pdf`, page_count=1, empty_pages=`[]` | 첫 데모 흐름 (`mvp-scope.md` 샘플 1종), US-02 확정 전 화면, US-03 재분석 |
-| 4 | `form_field` + 입력값(브라우저, 서버 테이블 아님) | form_field: label=보호자 연락처, format_code=`phone`, required=참, prior_info_key=`phone`, bbox=`{"page":1,"x":0.1,"y":0.3,"w":0.4,"h":0.04}` / 입력값: value=`010-0000-5678` (사전 정보 `010-0000-1234`와 다름), mismatch_acknowledged=거짓 | F-04 불일치 표시, R9 성공 조건 미충족 → `반려`(`CONDITION_UNMET`) |
+| 4 | `form_field` + 입력값(브라우저, 서버 테이블 아님) | form_field: label=보호자 연락처, format_code=`phone`, required=참, prior_info_key=`phone`, bbox=`{"page":1,"x":0.1,"y":0.3,"w":0.4,"h":0.04}` / 입력값 (**브라우저 테스트 입력, 서버 시드 아님**): value=`010-0000-5678` (사전 정보 `010-0000-1234`와 다름), mismatch_acknowledged=거짓 | F-04 불일치 표시, R9 성공 조건 미충족 → `반려`(`CONDITION_UNMET`) |
 | 5 | `draft` | status=`반려`, step=`upload`, reject_reason=`OCR_FAILED` | US-01 실패 시나리오 (R1) |
 
+- 2번의 사전 정보와 4번의 입력값은 브라우저 테스트 입력이고 서버 DB에 넣는 시드가 아니다. 사전 정보와 입력값은 서버에 저장하지 않는다 (`docs/decisions/no-server-storage-user-input.md`).
 - 시드는 US-01~US-04와 F-04를 덮으므로 `first-feature.md`에서 어떤 필수 스토리를 골라도 화면 확인에 쓸 수 있다. 고른 뒤 필요하면 그 스토리에 맞게 한두 건을 더한다.
 
 ## 아직 정하지 못한 것
