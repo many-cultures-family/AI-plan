@@ -68,7 +68,7 @@
 | 입력 | `{"answers": [{"form_field_id": 31, "masked_text": "저는 [이름1]입니다. ...", "tokens": ["[이름1]", "[전화번호1]"]}]}` — 브라우저가 ①~③을 마친 **가린 답변**과 쓴 토큰 **이름** 목록. 토큰 값(대응표)은 보내지 않는다 (`l3-masking.md` 4절, 5절 ④) |
 | 입력 검사 | ① `form_field_id`가 이 작성 건의 서술형 칸이 아니면 `404 FIELD_NOT_FOUND` (`FIELD-CHECK-API.md`·`VIRTUAL-FORM-API.md`와 같은 코드). ② **이 작성 건의 서술형 칸이 하나도 빠짐없이, 한 번씩만** 들어 있어야 한다 — 서버가 `form_field`에서 `format_code`=`long_text`인 칸 목록을 직접 읽어 비교한다. 빠졌거나 겹치면 L3도 재검사도 하지 않고 `400 ANSWERS_INCOMPLETE`, 본문 `{"detail": {"code": "ANSWERS_INCOMPLETE", "field_ids": [빠진 칸]}}`. 화면이 칸을 빼고 보내 재검사(⑤)를 건너뛰는 것을 막는다. ③ 본문 모양이 틀렸거나 `tokens`에 `[종류N]`·`[가림N]` 모양이 아닌 값이 있으면 `400 INVALID_REVIEW_REQUEST` (본문 형식 오류를 `422` 대신 `400`으로 받는 `INVALID_FLAGGED_FIELD_IDS`에 맞춤) |
 | 빈 답변 | `masked_text`가 비었거나 공백뿐이면 `400 ANSWER_EMPTY` (기존 코드와 같음, US-05 실패·거절 인수 조건) |
-| ⑤ 다시 검사 | 토큰을 지운 답변에 OCR 마스킹과 **같은 규칙 한 벌**(`masking.py` `detect_pii`)을 돌린다. 하나라도 걸리면 **L3를 부르지 않고** `422 PII_REMAINING`, 본문 `{"detail": {"code": "PII_REMAINING", "field_ids": [31]}}` (`l3-masking.md` 5절. 코드 옆에 목록을 싣는 `FIELDS_INVALID` 방식에 맞춤). 걸린 글자·위치는 돌려주지 않는다 |
+| ⑤ 다시 검사 | 토큰을 지운 답변에 서버 마스킹 모듈의 **값 모양 규칙**(코드 저장소 `backend/app/privacy.py` `_PATTERNS`, 항목 4가 내려 주는 것과 같은 한 벌)을 돌린다 (`backend/app/review.py` `_has_pii`). OCR 마스킹 함수 `detect_pii`의 라벨 규칙은 OCR 문서용이라 쓰지 않는다. 하나라도 걸리면 **L3를 부르지 않고** `422 PII_REMAINING`, 본문 `{"detail": {"code": "PII_REMAINING", "field_ids": [31]}}` (`l3-masking.md` 5절. 코드 옆에 목록을 싣는 `FIELDS_INVALID` 방식에 맞춤). 걸린 글자·위치는 돌려주지 않는다 |
 | ⑥ L3에 보내는 것 | 가린 답변, 칸 `label`·`guide_text`(서버 값), `user.language`, "토큰은 바꾸지 말고 그대로 둘 것, 토큰 안의 값을 짐작하지 말 것" 지시 (`03` 3-4 L3, `l3-masking.md` 5절 ⑥) |
 | L3에 보내지 않는 것 | 답변 원문, 토큰 대응표, 사전 정보 — 셋 다 서버에 오지 않는다 |
 | ⑦ 제안 검사 | 제안의 고친 문장에 **보낸 목록에 없는 토큰**이 있거나 토큰 글자가 바뀌었으면 그 제안을 버린다. 토큰이 빠진 제안은 둔다. 버린 개수만 로그에 남긴다 (`l3-masking.md` 5절 ⑦) |
@@ -88,7 +88,7 @@
 | --- | --- |
 | 요청 (경로·방식) | `GET /api/privacy-rules` (작성 건과 관계없는 목록이라 `/api` 바로 아래에 둠) |
 | 두는 이유 | 브라우저 감지(①)와 서버 재검사(⑤)가 **같은 규칙**을 써야 한다. 규칙을 화면 코드에 따로 적으면 서버와 어긋나 ⑤에서 이유 없이 거절된다 (`l3-masking.md` 2절 '규칙 한 벌'. `input_format`을 DB 한 곳에만 두는 `db.py` 원칙과 같음) |
-| 출력 (성공) | `200`. `{"rules": [{"kind": "phone", "pattern": "..."}]}` — 서버 마스킹 모듈의 값 모양 규칙(`masking.py` `_PATTERNS`)을 그대로 내려 준다. 라벨 규칙은 OCR 문서용이라 넣지 않고, 사전 정보 대조는 브라우저가 한다 |
+| 출력 (성공) | `200`. `{"rules": [{"kind": "phone", "pattern": "..."}]}` — 서버 마스킹 모듈의 값 모양 규칙(코드 저장소 `backend/app/privacy.py` `_PATTERNS`, `backend/app/privacy_rules.py`)을 그대로 내려 준다. 라벨 규칙은 OCR 문서용이라 넣지 않고, 사전 정보 대조는 브라우저가 한다 |
 | 확인할 것 | Python 정규식이 JavaScript에서 똑같이 동작하는지 `확인 필요` (`l3-masking.md` 9절 #4). 다르게 동작하는 규칙은 두 언어에서 같게 동작하는 모양으로 고쳐 쓴다 |
 | 권한 | 로그인한 사용자 |
 | 화면이 쓰는 곳 | 서술형 검토 화면을 열 때 한 번 받는다 |
