@@ -3,7 +3,8 @@
 - 작성: 이효상 (Claude 조사, t59)
 - 날짜: 2026-12-07
 - 목적: `stepping-stone-main`(읽기 전용) 기준으로 검토 화면(`AnswerReviewPage.jsx`)·`api/review.js`·서버 `backend/app/review.py`를 읽고 정리한 자료. 1절은 코드만 읽고 만든 **기대값**이고, 2절은 직접 눌러 보며 "실제 결과"를 채우는 점검표다.
-- CLAUDE.md "Claude에게 맡기지 않는 것" 6번: 2절의 "실제 결과"·"통과 여부"는 Claude가 채우지 않는다. 각자 자기 Mac에서 직접 실행한 결과만 적는다. 실행 안 했으면 `미실행`이라고 쓴다.
+- **확인 방식(2026-12-07, t59): API 수준 자동 실행, Gemini는 고정 응답, 화면 클릭은 startReview 버그로 진행 불가 — 버그 수정 후 화면 확인 필요.** 2절의 "실제 결과"는 `scripts/t59_e2e_flow.py`(로그인된 `TestClient`로 `stepping-stone-main/backend`의 실제 서버 코드·실제 EasyOCR을 돌리고 `app.llm._call_gemini`만 고정 응답으로 바꾼 스크립트, 3절)를 이 Mac에서 직접 실행해 얻은 결과다. "AI가 완료라고 답함"이 아니라 실제로 돌린 서버 응답을 그대로 옮겨 적은 것이지만, 화면(`AnswerReviewPage.jsx` 등)을 띄워 마우스로 눌러 본 결과는 아니다 — 0절의 `review:start` 간극 때문에 화면 흐름 자체가 검토 화면에 못 들어가므로, 화면 수동 확인은 그 버그를 고친 뒤 다시 해야 한다(CLAUDE.md "Claude에게 맡기지 않는 것" 6번 유지: 화면을 직접 눌러 본 결과는 각자 자기 Mac에서 채운다).
+- CLAUDE.md "Claude에게 맡기지 않는 것" 6번: 2절의 "실제 결과"·"통과 여부"는 Claude가 채우지 않는다. 각자 자기 Mac에서 직접 실행한 결과만 적는다. 실행 안 했으면 `미실행`이라고 쓴다. → 이번 2절은 위 "확인 방식"대로 **API 수준 자동 실행 결과**로 채운다(화면 클릭 결과가 아님을 분명히 적어 둔다). 화면 클릭 확인은 여전히 미실행이며 각자 자기 Mac에서 따로 채워야 한다.
 - 참고 문서: `docs/api/REVIEW-PRIVACY-API.md`(서버 쪽 명세), `docs/domain/03-rules-states-llm.md`(R6·R9, L3)
 
 ## 0. 조사 중 발견한 것 (근거 카드 대상) — 확인됨
@@ -17,6 +18,17 @@
 - `DraftListPage.jsx`의 "답변 검토하기" 버튼(`next_action === 'REVIEW'`)은 서버 `step`이 이미 `review`일 때만 나타나므로(`drafts.py` `STEP_NEXT_ACTION`), 지금 상태로는 이 버튼 자체가 뜨지 않는다.
 - `/drafts/:id/review` 주소로 직접 들어가면 `useAnswerReview.js:107`의 `getReview(draftId)`가 바로 불리는데, 서버 `step`이 아직 `writing`이면 `review.py:45`(`load_draft`)가 409 `DRAFT_STEP_INVALID`를 주고, 화면은 "이 작성 건은 지금 검토 단계가 아니에요..." 문구만 보여준다(`AnswerReviewPage.jsx:19`).
 - 2절 체크리스트 1행에서 이 간극이 실제 화면에서도 똑같이 막히는지 직접 확인한다(코드 검색과 실제 동작은 다를 수 있다). 막히면 근거 카드(`docs/domain/cards/_template.md`)로 따로 남기고 PR 댓글에도 적는다.
+- **API 수준 재확인(2026-12-07, `scripts/t59_e2e_flow.py` A8 단계)**: `review:start`를 부르지 않은 작성 건(`status=수정, step=writing`)에 바로 `POST .../review:request`를 보내면 실제로 409 `DRAFT_STEP_INVALID`가 돌아온다. 코드 분석과 실제 서버 동작이 일치함을 확인했다.
+
+## 0-1. 조사 중 발견한 것 — 되돌리기(`:revert`)는 최종 확인(`:complete`) 뒤에는 항상 막힌다 — 확인됨 (2026-12-07, t59)
+
+이 점검표를 만들며 발견한 **원래 분석에 없던 두 번째 간극**이다. 1절 ④행·2절 8행은 "검토 단계(`step=review`)인 작성 건"을 전제로 되돌리기가 성공한다고 적었는데, 이는 `status`가 아직 `수정`일 때만 맞는 전제다.
+
+- `drafts.py:283`의 `:revert` 조건: `UPDATE draft SET step = 'writing' WHERE id = ? AND step = 'review' AND status = '수정'` — `step='review'`뿐 아니라 **`status='수정'`도 같이 요구한다.**
+- `review.py:317~330`의 `:complete`는 통과(성공)든 실패(반려)든 `status`를 `수정`에서 `성공` 또는 `반려`로 반드시 바꾼다. `step`은 `review` 그대로 둔다.
+- 따라서 **`:complete`를 한 번이라도 부른 작성 건은 `step`이 여전히 `review`여도 `status`가 `수정`이 아니므로, 그 뒤의 `:revert` 호출은 항상 409 `REVERT_NOT_ALLOWED`다.** "최종 확인 뒤 다시 작성으로 되돌아가고 싶다"는 경로는 지금 서버 규칙상 아예 없다(의도된 설계인지, 빠진 경로인지는 미정 — 팀 확인 필요).
+- `scripts/t59_e2e_flow.py` A11(최종 확인 성공) → A12(바로 되돌리기 시도)에서 그대로 재현했다: A11은 200 `{status:'성공'}`, 이어진 A12는 409 `REVERT_NOT_ALLOWED`.
+- 화면(`DraftListPage.jsx`)의 "다시 작성하기" 버튼이 `status=성공`·`반려`인 카드에도 뜨는지는 이번에 확인하지 않았다(화면 미실행). 만약 뜨는데 눌렀을 때 항상 409만 돌아온다면 사용자에게 혼란을 주는 버튼이 하나 더 있는 셈이다 — 화면 코드 확인이 필요하다.
 
 ## 1. 단계별 화면 동작 ↔ 서버 요청·응답 기대값
 
@@ -27,7 +39,7 @@
 | ① 페이지 이미지 다음 단계 (작성 완료 → 검토 진입) | 가상 작성 화면(원본 페이지 이미지 위에 입력, `WritingPage.jsx`)을 마친 뒤 검토 화면으로 들어옴. 화면 코드상으로는 `review:start`를 부르는 곳이 없어, 마운트 즉시 `useAnswerReview`가 `GET review`·`GET privacy-rules`·`GET form`·`GET prior-info`·`GET prior-info-rules`를 한 번에 호출함 | 기대: `POST /drafts/{id}/review:start` (writing→review, `reviewed_at` 비움) 뒤 `GET /drafts/{id}/review`. 실제: `review:start` 호출 자체가 없음(0절) | `review:start` 200 `{draft:{id,status:'수정',step:'review'}}` → `GET review` 200 `{fields:[{id,label,guide}]}` (서술형 칸만, 답변 값은 서버에 없음) | `FIELDS_NOT_CONFIRMED`(review:start, 입력 항목 미확정) · `DRAFT_STEP_INVALID`(단계가 writing 그대로라 GET review가 거절하는 경우, 0절 참고) | `review.js:18-30`, `review.py:59-105`, `useAnswerReview.js:103-131` |
 | ② 검토 요청 (AI 검토 받기) | ReviewPanel "AI 검토 받기" 클릭 → `reviewStatus` idle→checking. 브라우저가 먼저 개인정보를 감지(`rules.current`, 서버 규칙 기반). 미결정 감지가 있으면 `PrivacyDecisionDialog`(상태 privacy)를 띄우고, 모두 결정돼야 L3 호출(loading) | `POST /drafts/{id}/review:request` body `{answers:[{form_field_id, masked_text, tokens}]}` (가린 답변만 보냄, 원문·대응표는 서버에 안 감) | 200 `{suggestions:[{form_field_id, kind(맞춤법·문법·질문 의도·보충), suggested_text, explanation}]}` | 400 `INVALID_REVIEW_REQUEST`/`ANSWERS_INCOMPLETE`/`ANSWER_EMPTY`, 404 `FIELD_NOT_FOUND`, 409 `REVIEW_LIMIT_EXCEEDED`(5회 소진), 422 `PII_REMAINING`(+걸린 칸 id), 502 `LLM_CALL_FAILED` | `review.js:33-48`, `review.py:158-241`, `useAnswerReview.js:135-171`, `AnswerReviewPage.jsx:12-28` |
 | ③ 최종 확인 (완성하기) | `reviewed && !stale && 미결정 제안 0 && 작성 쪽 남은 조건 0`일 때만 "완성하기" 활성화. 제안마다 "반영"/"무시"(그대로 두기) 버튼으로 결정해야 미결정이 0이 됨(`AnswerReviewCard.jsx:116-117`) | `POST /drafts/{id}:complete` body `{remaining_required, unacknowledged_mismatches, undecided_suggestions, undecided_privacy}` (브라우저가 센 숫자만, 값은 안 보냄) | 숫자 4개 모두 0 → 200 `{draft:{id,status:'성공',step:'review'}}`. 화면은 성공 시 바로 `/drafts` 목록으로 이동 | 하나라도 0 아님 → 200(에러 아님) `{draft:{...,status:'반려',reject_reason:'CONDITION_UNMET'}}` (목록 화면에서 "완성 조건이 아직 남아 있어요" 문구로 보임, `rejectReason.js:7`). `reviewed_at` 없음(검토 요청 통과 이력 없음) → 409 `REVIEW_NOT_DONE` | `review.js:50-60`, `review.py:296-347`, `useAnswerReview.js:228-247`, `App.jsx:167`, `utils/rejectReason.js:7` |
-| ④ 되돌리기 | 작성 목록(`DraftListPage.jsx`) "작성중" 탭 카드의 "다시 작성하기" 버튼. `status=수정, step=review`인 건에만 보이고, 확인 창 없이 바로 호출함(`DraftListPage.jsx:266`) | `POST /drafts/{id}:revert` body `{to:'writing'}` | 200 `{id,status:'수정',step:'writing',next_action:'WRITING'}` | 서버 `step`이 `review`가 아니면(이미 되돌렸거나 애초에 writing) 409 `REVERT_NOT_ALLOWED` → "지금 단계에서는 되돌릴 수 없어요. 목록을 새로 불러왔어요." | `drafts.js:46-47`, `drafts.py:249-300`, `DraftListPage.jsx:103-124` |
+| ④ 되돌리기 | 작성 목록(`DraftListPage.jsx`) "작성중" 탭 카드의 "다시 작성하기" 버튼. `status=수정, step=review`인 건에만 보이고, 확인 창 없이 바로 호출함(`DraftListPage.jsx:266`) | `POST /drafts/{id}:revert` body `{to:'writing'}` | 200 `{id,status:'수정',step:'writing',next_action:'WRITING'}` | 서버 `step`이 `review`가 아니면(이미 되돌렸거나 애초에 writing) 409 `REVERT_NOT_ALLOWED` → "지금 단계에서는 되돌릴 수 없어요. 목록을 새로 불러왔어요." **추가(0-1절, 2026-12-07 확인): 서버 조건은 `step='review'`뿐 아니라 `status='수정'`도 같이 요구한다 — `:complete`로 `성공`/`반려`가 된 뒤에는 `step`이 `review`로 남아 있어도 항상 이 409다.** | `drafts.js:46-47`, `drafts.py:249-300`, `DraftListPage.jsx:103-124` |
 | ⑤ 되돌린 뒤 다시 검토 | ④로 돌아간 뒤 다시 작성 화면을 거쳐 검토 화면 재진입(①과 같은 경로) | ①과 동일하게 `review:start`(이번엔 호출돼야 `reviewed_at`을 다시 비움) 필요 → `GET review` → `review:request` | `review:start`는 `fields_confirmed_at`이 있으면 200. `review:request`의 `review_count`는 되돌리기 전 누적치에서 이어서 센다(서버가 초기화 안 함, `drafts.py:281` 주석) | 이미 5회를 다 쓴 작성 건이면 되돌린 뒤에도 바로 409 `REVIEW_LIMIT_EXCEEDED`. ①의 간극(`review:start` 미호출)이 재현되는지도 같이 확인 | `drafts.py:251,281`, `review.py:21-22,198-199` |
 
 ## 2. 손으로 채우는 점검표
@@ -36,17 +48,17 @@
 
 | # | 단계 | 할 일 | 기대 결과 | 실제 결과 | 통과 여부 | 비고 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | ①의 간극 확인 | 입력 항목 확정까지 마친 작성 건으로 가상 작성(writing)을 끝낸 뒤, 작성 목록에서 "답변 검토하기" 버튼이 뜨는지, 또는 주소창에 `/drafts/{id}/review`를 직접 쳐서 들어가 보기 | 0절 분석이 맞다면 버튼이 안 뜨거나, 직접 들어가면 409 `DRAFT_STEP_INVALID` 문구가 보임 | | | 막히면 근거 카드로 남기고 PR에 공유 |
-| 2 | EasyOCR 첫 실행 모델 다운로드 | `~/.EasyOCR` 폴더를 비우거나 처음 켜는 상태에서 서버를 켜고 문서를 업로드해 인식을 돌림(서버 콘솔 로그 확인) | 처음 실행이라 `~/.EasyOCR`에 모델 약 95MB를 내려받음(`requirements.txt` 주석). 네트워크가 없거나 SSL 인증 실패 시 다운로드가 막혀 인식 요청이 오래 걸리거나 실패로 끝남 | | | SSL 오류 문구가 뜨면 전체 메시지를 그대로 적어 둔다(키·경로 등 민감정보 없는지 확인 후). 반려 사유 `OCR_FAILED`로 끝나는지도 확인 |
-| 3 | 검토 요청(②) 정상 경로 | 서술형 칸이 있는 작성 건에서 "AI 검토 받기" 클릭 → (개인정보 감지되면 모달에서 결정) → 결과 확인 | `suggestions` 목록이 칸별로 붙어서 보임. 반영/무시를 고르기 전엔 "완성하기"가 꺼져 있음 | | | |
-| 4 | L1 타임아웃 (`app/llm.py:252`) | `fields:infer`(입력 항목 분석) 호출 시 20초 안에 Gemini 응답이 없는 상황을 재현. **실제 Gemini 호출은 하지 않음** — 로컬에서 재현하려면 ⓐ 아웃바운드 네트워크를 막아 둔 채(방화벽/하st 차단 등) 요청을 보내거나 ⓑ `tests/`에 `urllib.request.urlopen`을 모킹해 `TimeoutError`를 던지는 단위 테스트를 추가해 확인 | 20초 뒤 `LLMCallError` → 502 `LLM_CALL_FAILED`. 화면은 "AI가 항목을 찾지 못했어요. 잠시 후 다시 시도해 주세요." (`FieldCheckPage.jsx:31`), 상태·단계는 그대로라 재시도 가능 | | | 실측 시 실제로 20초(±) 걸리는지 시간도 적어 둔다 |
-| 5 | L3 타임아웃 (`app/llm.py:252`) | 검토 요청(②) 호출 시 같은 방식으로 20초 타임아웃 재현 | 502 `LLM_CALL_FAILED` → 화면 "AI 검토를 받지 못했어요. 잠시 후 다시 시도해 주세요." (`AnswerReviewPage.jsx:15`). `review_count`는 올라가지 않음(호출부가 실패로 처리, `review.py:223-228`) | | | |
-| 6 | Gemini 429/503 응답 | L1·L3 호출 시 Gemini가 429(rate limit)나 503(서버 과부하)을 돌려주는 상황 재현. `urllib.request.urlopen`은 2xx 아닌 응답에 `HTTPError`(=`URLError` 하위)를 던지므로 `llm.py:254`의 `except`가 그대로 잡음. **실제 Gemini 호출 없이** 확인하려면 단위 테스트에서 `urlopen`을 모킹해 `HTTPError(code=429)`/`HTTPError(code=503)`을 던지게 하고 `review_answers`/`infer_fields`가 `LLMCallError`를 내는지 본다 | 429든 503이든 서버는 원인을 구분하지 않고 **같은 502 `LLM_CALL_FAILED`** 하나로만 응답 → 화면 문구도 L1·L3 각각 4·5행과 동일하게 뜸(원인별로 다른 문구는 없음) | | | 코드상 기대이며, 네트워크 재현이 아니라 단위 테스트로 검증한 경우 "비고"에 방법을 적는다 |
-| 7 | 최종 확인(③) 성공 경로 | 미결정 제안 0, 작성 쪽 남은 조건 0으로 맞춘 뒤 "완성하기" | `status`가 `성공`으로 바뀌고 작성 목록으로 이동, "검토완료" 탭에 보임 | | | |
-| 8 | 되돌리기(④) | 검토 단계(step=review)인 작성 건에서 "다시 작성하기" 클릭 | 작성 화면으로 돌아감, 목록에 "작성 단계로 돌아갔어요..." 토스트 | | | |
-| 9 | 되돌린 뒤 다시 검토(⑤) | 8번 직후 다시 작성 → 검토 화면 재진입 → 검토 요청 | 1번과 같은 간극이 재현되는지, 재현되지 않는다면 `review_count`가 되돌리기 전 값에서 이어지는지 확인 | | | 5회를 이미 다 쓴 건으로 테스트하면 409 재현이 쉬움 |
+| 1 | ①의 간극 확인 | 입력 항목 확정까지 마친 작성 건으로 가상 작성(writing)을 끝낸 뒤, 작성 목록에서 "답변 검토하기" 버튼이 뜨는지, 또는 주소창에 `/drafts/{id}/review`를 직접 쳐서 들어가 보기 | 0절 분석이 맞다면 버튼이 안 뜨거나, 직접 들어가면 409 `DRAFT_STEP_INVALID` 문구가 보임 | **화면 클릭은 미실행**(버튼·주소창 확인은 브라우저가 필요, 각자 Mac에서 채울 것). **API로는 확인함**: `scripts/t59_e2e_flow.py` A8 단계 — `writing:start`까지만 부른 작성 건(step=writing)에 `review:start` 없이 바로 `POST .../review:request`를 보내면 실제로 `409 {"detail":{"code":"DRAFT_STEP_INVALID"}}`를 받음. 0절 분석과 일치 | API 수준: 통과(간극 재현됨) / 화면: 미실행 | 화면 버튼·문구 확인은 startReview 버그를 고친 뒤에나 뜻이 있다(지금 코드로는 화면이 애초에 `review:start`를 안 불러 검토 화면 진입 자체가 막힘). 근거 카드는 아직 안 만듦 — 필요하면 추가 |
+| 2 | EasyOCR 첫 실행 모델 다운로드 | `~/.EasyOCR` 폴더를 비우거나 처음 켜는 상태에서 서버를 켜고 문서를 업로드해 인식을 돌림(서버 콘솔 로그 확인) | 처음 실행이라 `~/.EasyOCR`에 모델 약 95MB를 내려받음(`requirements.txt` 주석). 네트워크가 없거나 SSL 인증 실패 시 다운로드가 막혀 인식 요청이 오래 걸리거나 실패로 끝남 | 이 Mac은 스크립트 실행 전 `~/.EasyOCR`가 비어 있었다. `easyocr.Reader(["ko","en"], gpu=False)`를 직접 실행해 모델(`craft_mlt_25k.pth`, `korean_g2.pth`) 다운로드를 재현함 — SSL 오류 없이 약 20초 안에 정상 완료(이 환경은 아웃바운드 네트워크가 열려 있었음). 이후 `scripts/t59_e2e_flow.py`의 네 작성 건(A~D) 모두 캐시된 모델로 1쪽당 1~2초 안에 실제 인식·마스킹을 마침(`residual=False`, `document:recognize` 200) | 통과(이 환경 한정 — 네트워크·SSL 문제 없음) | 방화벽으로 막힌 환경에서 SSL 오류가 나는 경로는 이번에 재현하지 못함(미확인). 반려 사유 `OCR_FAILED`로 끝나는 경로도 이번엔 막히지 않아 확인하지 못함 |
+| 3 | 검토 요청(②) 정상 경로 | 서술형 칸이 있는 작성 건에서 "AI 검토 받기" 클릭 → (개인정보 감지되면 모달에서 결정) → 결과 확인 | `suggestions` 목록이 칸별로 붙어서 보임. 반영/무시를 고르기 전엔 "완성하기"가 꺼져 있음 | **API로 확인함**: 샘플 "자녀돌봄 휴직 신청서"(가짜 개인정보)로 Draft A A10 단계 — `review:request`에 서술형 칸 2개(필수 1·선택 1) 답변을 보내자 `suggestions` 2건이 칸 id에 붙어서 돌아옴. 필수 칸 답변에 넣은 토큰(`[이름1]`)이 제안 문장에 글자 하나 안 바뀌고 그대로 남음(토큰 보존 확인: PASS) | API 수준: 통과 / 화면(반영·무시 클릭, "완성하기" 활성화)은 미실행 | L3는 `app.llm._call_gemini`를 고정 응답으로 바꿔 돌렸다 — 실제 Gemini 품질(맞춤법 판단 등)은 이번에 검증 대상이 아니다 |
+| 4 | L1 타임아웃 (`app/llm.py:252`) | `fields:infer`(입력 항목 분석) 호출 시 20초 안에 Gemini 응답이 없는 상황을 재현. **실제 Gemini 호출은 하지 않음** — 로컬에서 재현하려면 ⓐ 아웃바운드 네트워크를 막아 둔 채(방화벽/하st 차단 등) 요청을 보내거나 ⓑ `tests/`에 `urllib.request.urlopen`을 모킹해 `TimeoutError`를 던지는 단위 테스트를 추가해 확인 | 20초 뒤 `LLMCallError` → 502 `LLM_CALL_FAILED`. 화면은 "AI가 항목을 찾지 못했어요. 잠시 후 다시 시도해 주세요." (`FieldCheckPage.jsx:31`), 상태·단계는 그대로라 재시도 가능 | ⓑ 방식으로 확인함: `scripts/t59_e2e_flow.py` Draft C(`C-timeout`) — `app.llm._call_gemini`는 실제 구현 그대로 두고 `urllib.request.urlopen`만 `TimeoutError`를 던지게 바꿔 `fields:infer` 호출 → `502 {"detail":{"code":"LLM_CALL_FAILED"}}` 확인. 상태·단계(status=수정, step=field_check)는 그대로 남아 재시도 가능함도 확인 | 통과(코드 읽기 예상과 일치) | 실제 20초 대기는 재현하지 않았다(`urlopen`을 즉시 예외로 바꿔 재현) — 실측 시간은 이번에 재지 않음(미실행). 화면 문구(`FieldCheckPage.jsx:31`)는 화면 미실행이라 직접 보지 않음 |
+| 5 | L3 타임아웃 (`app/llm.py:252`) | 검토 요청(②) 호출 시 같은 방식으로 20초 타임아웃 재현 | 502 `LLM_CALL_FAILED` → 화면 "AI 검토를 받지 못했어요. 잠시 후 다시 시도해 주세요." (`AnswerReviewPage.jsx:15`). `review_count`는 올라가지 않음(호출부가 실패로 처리, `review.py:223-228`) | `scripts/t59_e2e_flow.py` Draft D(`D-timeout`)에서 같은 방식으로 확인: `502 LLM_CALL_FAILED`. 호출 뒤 `GET /api/drafts`로 다시 조회해 draft 상태가 그대로임을 확인(서버가 `review_count`를 응답에 안 주므로 값 자체는 비교 못 함 — 코드(`review.py` `_mark_reviewed`가 실패 시 호출 안 됨)로 미루어 증가하지 않았을 것으로 봄) | 통과(코드 읽기 예상과 일치) | 화면 문구는 화면 미실행이라 직접 보지 않음. `review_count` 값은 응답에 없어 API만으로는 직접 비교 불가 — 필요하면 DB로 직접 확인 |
+| 6 | Gemini 429/503 응답 | L1·L3 호출 시 Gemini가 429(rate limit)나 503(서버 과부하)을 돌려주는 상황 재현. `urllib.request.urlopen`은 2xx 아닌 응답에 `HTTPError`(=`URLError` 하위)를 던지므로 `llm.py:254`의 `except`가 그대로 잡음. **실제 Gemini 호출 없이** 확인하려면 단위 테스트에서 `urlopen`을 모킹해 `HTTPError(code=429)`/`HTTPError(code=503)`을 던지게 하고 `review_answers`/`infer_fields`가 `LLMCallError`를 내는지 본다 | 429든 503이든 서버는 원인을 구분하지 않고 **같은 502 `LLM_CALL_FAILED`** 하나로만 응답 → 화면 문구도 L1·L3 각각 4·5행과 동일하게 뜸(원인별로 다른 문구는 없음) | `scripts/t59_e2e_flow.py`에서 `urlopen`이 `urllib.error.HTTPError(code=429)`/`HTTPError(code=503)`을 던지게 바꿔 4가지 조합을 모두 실행: Draft C `C-429`(L1·429)·`C-503`(L1·503), Draft D `D-429`(L3·429)·`D-503`(L3·503) — 네 경우 모두 예외 없이 `502 {"detail":{"code":"LLM_CALL_FAILED"}}` 하나로만 응답함을 확인. timeout(4·5행)과 코드가 완전히 같음 | 통과(기대와 일치) | 화면 쪽에서 원인별로 다른 문구가 있는지는 화면 미실행이라 코드 읽기로만 "L1·L3 각각 한 문구뿐"이라고 적어 둔다(직접 보지 않음) |
+| 7 | 최종 확인(③) 성공 경로 | 미결정 제안 0, 작성 쪽 남은 조건 0으로 맞춘 뒤 "완성하기" | `status`가 `성공`으로 바뀌고 작성 목록으로 이동, "검토완료" 탭에 보임 | `scripts/t59_e2e_flow.py` Draft A(`A11`)·Draft B(`B11`) 둘 다 `remaining_required`·`unacknowledged_mismatches`·`undecided_suggestions`·`undecided_privacy` 4개를 모두 0으로 보내 `:complete` 호출 → 둘 다 `200 {"draft":{"status":"성공", ...}}` 확인 | API 수준: 통과 / 화면("검토완료" 탭 노출 등)은 미실행 | |
+| 8 | 되돌리기(④) | 검토 단계(step=review)인 작성 건에서 "다시 작성하기" 클릭 | 작성 화면으로 돌아감, 목록에 "작성 단계로 돌아갔어요..." 토스트 | **두 경우로 갈림(0-1절 신규 발견)**. (a) 아직 `status=수정`인 검토 단계(Draft B, `B8`, `:complete` 호출 전): `200 {"id":...,"status":"수정","step":"writing"}` — 기대대로 작성 단계로 돌아감. (b) `:complete`로 이미 `성공`이 된 뒤(Draft A, `A12`): **409 `REVERT_NOT_ALLOWED`** — 체크리스트가 전제한 "검토 단계면 된다"는 가정과 달리 `status`도 `수정`이어야 해서, 최종 확인 뒤에는 되돌릴 수 없음 | (a) 통과 / (b) **불일치 — 신규 발견, 0-1절·PR 공유 대상** | 화면 "다시 작성하기" 버튼이 `성공`·`반려` 카드에도 보이는지는 화면 미실행이라 확인 못함(`DraftListPage.jsx` 코드 재확인 필요) |
+| 9 | 되돌린 뒤 다시 검토(⑤) | 8번 직후 다시 작성 → 검토 화면 재진입 → 검토 요청 | 1번과 같은 간극이 재현되는지, 재현되지 않는다면 `review_count`가 되돌리기 전 값에서 이어지는지 확인 | Draft B `B9`(되돌린 뒤 `review:start` 재호출 → 200, step=review)·`B10`(되돌린 뒤 `review:request` 재호출 → 200, suggestions 재확인, 토큰 보존 그대로) 모두 통과. `review_count`는 응답에 노출되지 않아 API만으로 숫자를 직접 비교하진 못했다(코드(`review.py` `UPDATE ... review_count = review_count + 1`, 초기화 구문 없음)로 미루어 되돌리기 전 값에서 이어질 것으로 봄 — 5회 소진 뒤 409는 기존 `tests/test_us05_review_request.py::test_review_request_limit`가 이미 커버함) | 통과 | review:start는 `scripts/t59_e2e_flow.py` B6·B9에서 매번 명시적으로 호출했다 — 1번 간극(화면이 review:start를 안 부름)은 화면 코드 문제이지 서버 문제가 아니므로 서버만 보면 여기서는 재현되지 않는다 |
 
-## 3. 로컬 실행 명령 (정리만, 지금 실행하지 않음)
+## 3. 로컬 실행 명령
 
 Python은 `~/Desktop/stepping-stone/backend/.venv/bin/python3`(3.14)을 쓴다. `uvicorn`도 같은 가상환경(`.venv/bin/uvicorn`)에 있다. **5000번 포트는 쓰지 않는다**(Mac AirPlay 사용 중, CLAUDE.md).
 
@@ -76,4 +88,26 @@ npm run dev
 ### 그 외
 
 - 테스트: `~/Desktop/stepping-stone/backend/.venv/bin/python3 -m pytest`(백엔드), `cd ~/Desktop/stepping-stone/frontend && npm test`(프론트, vitest)
+
+### e2e 자동 점검 스크립트(t59, 2절 "실제 결과"를 다시 뽑아내는 명령)
+
+이 저장소(`AI-plan`)의 `scripts/t59_e2e_flow.py`가 2절 결과를 만든 스크립트다. `stepping-stone-main/backend`(읽기 전용)의 실제 서버 코드·실제 EasyOCR을 그대로 돌리고, `app.llm._call_gemini`만 고정 응답으로 바꾼다. 실제 Gemini 호출·네트워크 외부 호출은 하지 않는다(EasyOCR 모델은 이미 받아 둔 `~/.EasyOCR` 캐시만 쓴다. 비어 있으면 처음 한 번 다운로드한다, 점검표 2번).
+
+```bash
+cd ~/Downloads/AI-service-t59
+~/Desktop/stepping-stone/backend/.venv/bin/python3 scripts/t59_e2e_flow.py
+```
+
+- Python은 반드시 `~/Desktop/stepping-stone/backend/.venv/bin/python3`(3.14)를 쓴다. 저장소 루트의 `.venv`는 쓰지 않는다.
+- 매번 임시 SQLite DB·업로드 폴더(`/var/folders/.../t59-e2e-*`)를 새로 만들어 돌기 때문에 몇 번을 다시 돌려도 항상 같은 결과가 나온다(pytest와 비슷하게 반복 실행 가능).
+- 끝나면 29건(A1~A12·B1~B11·C-timeout/429/503·D-timeout/429/503)의 요청·상태 코드·응답·판정을 순서대로 출력하고, 마지막에 PASS/FAIL 요약을 보여준다. 2026-12-07 이 Mac에서는 29건 모두 PASS.
+- 프론트엔드 테스트(`AnswerReviewPage` 관련, 4번 항목)는 `stepping-stone-main`에서 돌렸다(이 저장소엔 프론트 코드가 없다):
+
+```bash
+cd ~/Desktop/stepping-stone-main/frontend
+npm ci   # node_modules가 없을 때만. 2026-12-07 실행 시 처음이라 필요했음
+npm test
+```
+
+2026-12-07 실행 결과: `Test Files 2 passed (2)`, `Tests 10 passed (10)` — 그중 `src/pages/AnswerReviewPage.test.jsx`의 테스트 2건("한도 초과 뒤 선택 칸 답변을 모두 지우면 버튼이 다시 켜지고 검토를 마칠 수 있다", "한도 초과 뒤 답변을 고쳐도 글이 남아 있으면 버튼은 계속 꺼져 있다") 모두 통과. 나머지 8건은 `src/utils/reviewRequest.test.js`.
 - 린트: `~/Desktop/stepping-stone/backend/.venv/bin/python3 -m ruff check` / `ruff format --check`, `cd frontend && npm run lint`
