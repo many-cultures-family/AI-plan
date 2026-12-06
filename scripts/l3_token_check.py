@@ -39,6 +39,14 @@ app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 �
     STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend \
     GEMINI_API_KEY=... GEMINI_MODEL=gemini-3.5-flash \
     ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check --runs 5
+
+  실제 응답 시간을 보려고 app의 20초 타임아웃보다 길게 기다려야 할 때(--timeout):
+    이 스크립트 실행 중에만 urllib.request.urlopen의 timeout을 monkeypatch로 바꾼다.
+    stepping-stone 쪽 app/llm.py는 고치지 않는다. 기본값은 app과 같은 20초다.
+    STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend \
+    GEMINI_API_KEY=... GEMINI_MODEL=gemini-3.5-flash \
+    ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check \
+      --runs 1 --timeout 120 --max-retries 0
 """
 
 import argparse
@@ -56,6 +64,9 @@ DEFAULT_SLEEP = 20.0
 DEFAULT_MAX_RETRIES = 5
 DEFAULT_RETRY_DELAY = 30.0
 EXPECTED_MODEL = "gemini-3.5-flash"
+# app/llm.py _call_gemini의 urlopen(request, timeout=20)과 같은 값. --timeout으로 바꾸면
+# 이 스크립트 실행 중에만 monkeypatch로 urlopen의 timeout을 덮어쓴다(app 코드는 안 고침)
+DEFAULT_TIMEOUT = 20.0
 
 # Gemini 무료 등급 쿼터 초과(429)·일시 과부하(503)만 재시도 대상이다. timeout·other는 바로 실패 처리한다
 RETRYABLE_CATEGORIES = ("429", "503")
@@ -747,6 +758,21 @@ def _run_judge_checks():
     return all_ok
 
 
+def _install_timeout_patch(timeout_seconds):
+    """app/llm.py _call_gemini가 쓰는 urllib.request.urlopen(timeout=20) 호출의 타임아웃을
+    이 스크립트 실행 중에만 바꾼다. llm.py는 `import urllib.request`만 하고 호출할 때마다
+    urllib.request.urlopen을 새로 찾아보므로, 여기서 그 전역 urlopen을 감싸 timeout
+    인자만 덮어써도 stepping-stone 쪽 파일은 한 글자도 고치지 않는다."""
+    import urllib.request as _urllib_request
+
+    original_urlopen = _urllib_request.urlopen
+
+    def _patched_urlopen(request, timeout=None, *args, **kwargs):
+        return original_urlopen(request, timeout=timeout_seconds, *args, **kwargs)
+
+    _urllib_request.urlopen = _patched_urlopen
+
+
 def _install_fake_gemini():
     state = {"i": 0}
 
@@ -786,11 +812,22 @@ def parse_args(argv):
         action="store_true",
         help="실제 Gemini 호출 없이 손으로 쓴 가짜 응답 5개로 분류 로직만 검증한다",
     )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help=(
+            f"urlopen 타임아웃 초(기본 {DEFAULT_TIMEOUT:g} — app과 같은 값). "
+            "이 스크립트 실행 중에만 monkeypatch로 바꾼다(app/llm.py는 고치지 않음)"
+        ),
+    )
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
+    print(f"타임아웃: {args.timeout:g}초(앱 기본 {DEFAULT_TIMEOUT:g}초)")
+    _install_timeout_patch(args.timeout)
 
     if args.fake:
         _compare_with_review()
