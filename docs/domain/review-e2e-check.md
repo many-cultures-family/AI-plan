@@ -6,13 +6,17 @@
 - CLAUDE.md "Claude에게 맡기지 않는 것" 6번: 2절의 "실제 결과"·"통과 여부"는 Claude가 채우지 않는다. 각자 자기 Mac에서 직접 실행한 결과만 적는다. 실행 안 했으면 `미실행`이라고 쓴다.
 - 참고 문서: `docs/api/REVIEW-PRIVACY-API.md`(서버 쪽 명세), `docs/domain/03-rules-states-llm.md`(R6·R9, L3)
 
-## 0. 조사 중 발견한 것 (근거 카드 대상)
+## 0. 조사 중 발견한 것 (근거 카드 대상) — 확인됨
 
-**`POST /api/drafts/{id}/review:start`를 부르는 화면 코드가 없다.**
-`api/review.js:18`의 `startReview()`는 정의만 있고, `frontend/src` 전체에서 호출하는 곳이 0건이다(`grep -rn "startReview" frontend/src` 결과 정의부 한 줄만 나옴). 서버는 `step`을 `writing → review`로 바꾸는 곳이 `review.py:59`(`review:start`) 하나뿐이라(`drafts.py`·`writing.py`에는 없음), 지금 화면 흐름대로는 **작성을 마쳐도 서버 `step`이 `review`로 바뀌지 않는다.**
-- `DraftListPage.jsx`의 "답변 검토하기" 버튼(`next_action === 'REVIEW'`)은 서버 `step`이 이미 `review`일 때만 나타나므로(`drafts.py` `STEP_NEXT_ACTION`), 지금 상태로는 이 버튼 자체가 뜨지 않을 가능성이 있다.
+**`POST /api/drafts/{id}/review:start`를 부르는 화면 코드가 없다.** 재확인 결과 아래 둘 다 사실로 **확인됨**(2026-12-07 재검색).
+
+1. 프론트 전체(`frontend/src`)에서 `"review:start"`·`"review/start"`·`startReview`를 문자열로 검색하면 `api/review.js:13`(주석)·`:18`(정의)·`:19`(본문) 세 줄만 나오고, 호출부는 0건이다. `fetch`/`axios`로 직접 부르는 우회 경로도 없다 — `grep -rn "fetch(\|XMLHttpRequest" frontend/src` 결과 `api/client.js:25`(공용 요청 함수 내부)와 `api/auth.js:18`(구글 로그인 전용)뿐이고, 둘 다 review와 무관하다. 즉 어떤 이름으로도, 직접 fetch로도 `review:start`는 불리지 않는다.
+2. 백엔드에서 `draft.step`을 바꾸는 `UPDATE draft SET ... step = ...` 문은 전부 6곳뿐이다: `documents.py:100`(`field_check`), `documents.py:192`(`upload`, 반려 후 재업로드), `drafts.py:284`(`writing`, `:revert`), `writing.py:129`(`writing`, `writing:start`), 그리고 `review.py:72`(`review`, `review:start`)가 **유일하게 `step`을 `'review'`로 바꾸는 곳**이다. 작성 완료·저장 등 다른 엔드포인트(`writing.py`·`fields.py`·`explanations.py`)에는 `step`을 `review`로 바꾸는 경로가 없다.
+
+→ 지금 화면 흐름대로는 **작성을 마쳐도 서버 `step`이 `review`로 바뀌지 않는다.**
+- `DraftListPage.jsx`의 "답변 검토하기" 버튼(`next_action === 'REVIEW'`)은 서버 `step`이 이미 `review`일 때만 나타나므로(`drafts.py` `STEP_NEXT_ACTION`), 지금 상태로는 이 버튼 자체가 뜨지 않는다.
 - `/drafts/:id/review` 주소로 직접 들어가면 `useAnswerReview.js:107`의 `getReview(draftId)`가 바로 불리는데, 서버 `step`이 아직 `writing`이면 `review.py:45`(`load_draft`)가 409 `DRAFT_STEP_INVALID`를 주고, 화면은 "이 작성 건은 지금 검토 단계가 아니에요..." 문구만 보여준다(`AnswerReviewPage.jsx:19`).
-- 2절 체크리스트 1행에서 이 간극이 실제로 막히는지 직접 확인한다. 막히면 근거 카드(`docs/domain/cards/_template.md`)로 따로 남기고 PR 댓글에도 적는다.
+- 2절 체크리스트 1행에서 이 간극이 실제 화면에서도 똑같이 막히는지 직접 확인한다(코드 검색과 실제 동작은 다를 수 있다). 막히면 근거 카드(`docs/domain/cards/_template.md`)로 따로 남기고 PR 댓글에도 적는다.
 
 ## 1. 단계별 화면 동작 ↔ 서버 요청·응답 기대값
 
