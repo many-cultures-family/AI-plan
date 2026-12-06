@@ -185,6 +185,74 @@
 
 ---
 
+## US-08 가상 작성과 불일치 표시
+
+**결혼이민자로서, 실제 웹 신청 화면과 같은 구성의 가상 작성 환경에서 신청서를 써 보고, 입력값이 사전 정보(이름·주소·연락처 등)와 다르면 그 칸에서 차이 나는 부분을 보고 싶다. 왜냐하면 입력 실수를 제출 직전이나 반려된 뒤에야 알기 때문이다.**
+
+> 스토리는 초안이다. 기능 내용은 `mvp-assumptions-questions.md` 5-2 F-04 설명, '왜냐하면'은 같은 문서 H2(`[가정]`, `client-meeting-1.md` 39행 "실제 반려 사례 자료는 없음")에서 가져왔다.
+
+- 우선순위: 필수
+- 관련 기능: F-04 (제안서 v2 Ⅳ-11)
+- 경로: 정상
+- 관련 상태 전이: 상태는 `수정` 유지 (`03` 3-2 ④ 가상 작성). 진행 단계 `prior_info` → `writing` (`VIRTUAL-FORM-API.md` 항목 2, "단계 전이 정리" ①). 불일치 표시는 `writing` 단계 안에서 브라우저가 계산하며 단계를 바꾸지 않는다 (`VIRTUAL-FORM-API.md` 공통 규칙). 불일치 0개(또는 사용자가 차이 확인)는 `수정` → `성공`의 R9 조건 중 하나로 `REVIEW-PRIVACY-API.md` 항목 5에서 쓰인다. `mvp-scope.md` 17행의 "검토완료 → 작성완료"를 이 스토리의 전이로 둘지는 `확인 필요` (지금 문서에서 `review` 다음 전이는 `REVIEW-PRIVACY-API.md` 항목 5의 `review` → `성공`·`반려`이고, 그 항목의 기능 ID는 F-06·F-07이다)
+- LLM 관여: 아니오
+- 관련 이슈: 확인 필요
+
+### 인수 조건
+- [ ] (정상) (팀이 직접 작성)
+- [ ] (실패·거절) (팀이 직접 작성)
+- [ ] (권한) (팀이 직접 작성)
+
+### 인수 조건을 쓸 때 볼 근거
+- `VIRTUAL-FORM-API.md` 항목 1~3, "단계 전이 정리", "정한 것 (2026-11-24, 화면 담당)"
+- `03-rules-states-llm.md` 3-1 R3·R4·R9·R11, 3-2 진행 단계 ④
+- `REVIEW-PRIVACY-API.md` 항목 5
+- `docs/decisions/no-server-storage-user-input.md`
+- `docs/domain/ai-check-log.md` '2주차 - 1'
+- `stepping-stone/backend/tests/test_f04_writing.py`, `stepping-stone/backend/tests/test_f04_prior_info_rules.py`
+
+### 미확정
+- 초안 스토리를 버린 이유(연결한 전이와 스토리 핵심인 불일치 표시가 서로 다른 전이에 해당함)가 이 초안에서 풀렸는지 (`ai-check-log.md` '2주차 - 1')
+- `mvp-scope.md` 17행의 F-04 전이 "사전정보입력완료 → 작성중, 검토완료 → 작성완료" 중 뒤의 것을 F-04에 둘지 (위 관련 상태 전이)
+- `VIRTUAL-FORM-API.md` 서버 미저장 개정 확인 (원래 담당 이효상, 같은 문서 "아직 정하지 못한 것")
+- `VIRTUAL-FORM-API.md` 항목 1에 더한 위치 값 4개·`document.page_count`·항목 3을 받아들일지 (같은 문서 "아직 정하지 못한 것")
+
+---
+
+## US-09 단어·문장 설명
+
+**결혼이민자로서, 신청서의 모르는 단어나 문장(선택형 문항 포함)을 눌러 서버 용어 사전의 설명을 보고, 그래도 이해하지 못했다고 고르면 모국어로 쉬운 풀이를 받고 싶다. 왜냐하면 일상 한국어는 되지만 공문서의 용어를 몰라 막히기 때문이다.**
+
+> 스토리는 초안이다. 기능 내용은 `mvp-assumptions-questions.md` 5-2 F-05 설명, '왜냐하면'은 같은 문서 H1(`[가정]`, `client-meeting-1.md` 38행)에서 가져왔다.
+
+- 우선순위: 필수
+- 관련 기능: F-05 (제안서 v2 Ⅳ-11)
+- 경로: 정상
+- 관련 상태 전이: 없음. 상태는 `수정` 유지 (`03` 3-4 L2, `WORD-EXPLAIN-API.md` 공통 규칙). 진행 단계 `writing`·`review`에서 쓴다 (`WORD-EXPLAIN-API.md` 공통 규칙 "전제 상태 (항목 2)")
+- LLM 관여: 예 (L2 모국어 쉬운 풀이)
+- 관련 이슈: 확인 필요
+
+### 인수 조건
+- [ ] (정상) (팀이 직접 작성)
+- [ ] (실패·거절) (팀이 직접 작성)
+- [ ] (권한) (팀이 직접 작성)
+- [ ] (LLM이 있으면) 확인 전 상태 불변: (팀이 직접 작성)
+- [ ] (LLM이 있으면) LLM에 보내지 않을 정보(제안서 Ⅳ-13): (팀이 직접 작성)
+
+### 인수 조건을 쓸 때 볼 근거
+- `WORD-EXPLAIN-API.md` 항목 1~3, "운영 방식"
+- `03-rules-states-llm.md` 3-1 R5·R8, 3-4 L2
+- `docs/interview/mvp-assumptions-questions.md` H5
+- `stepping-stone/backend/tests/test_f05_glossary.py`, `stepping-stone/backend/tests/test_f05_explanations.py`
+
+### 미확정
+- 쉬운 한국어(`ko`) 설명을 함께 둘지 (`WORD-EXPLAIN-API.md` "팀 확인이 필요한 것")
+- 용어 사전 초기 데이터 작성자 (같은 표)
+- L2 호출 20회 한도를 Gemini 무료 한도에 맞춰 조정할지. 무료 한도는 `확인 필요` (같은 표, 항목 2)
+- 용어 사전 베트남어 설명 검증: 검토자를 구하지 못해 검증(t69)을 보류했다. 그동안 사전 설명을 어떻게 다룰지는 `미정` ([`glossary-vi-verification-skipped.md`](../decisions/glossary-vi-verification-skipped.md))
+
+---
+
 > ○는 그 종류의 인수 조건이 있음, ✕는 필요한데 없음, `-`는 해당 없음(경로가 정상이거나 LLM 관여가 아니오)입니다.
 
 | US | 정상 | 실패·거절 | 권한 | 취소·반려 | LLM(확인 전 상태 불변) | LLM(보내지 않을 정보) | 비고                                                                                                                  |
