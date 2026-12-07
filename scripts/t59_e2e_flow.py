@@ -5,8 +5,15 @@ stepping-stone-main(읽기 전용) 서버 코드를 그대로 불러와 로그�
 가상 작성 화면 API. 고정 응답으로 바꾸는 것: app.llm._call_gemini(L1·L3)만. 실제 Gemini는
 부르지 않는다.
 
-실행:
+실행 (STEPPING_STONE_BACKEND으로 stepping-stone-main/backend 경로를 바꿀 수 있다.
+기본값은 ~/Desktop/stepping-stone-main/backend. scripts/l3_token_check.py와 같은 방식):
     ~/Desktop/stepping-stone/backend/.venv/bin/python3 scripts/t59_e2e_flow.py
+
+    # 경로가 다르면
+    STEPPING_STONE_BACKEND=/다른/경로/stepping-stone-main/backend \
+    ~/Desktop/stepping-stone/backend/.venv/bin/python3 scripts/t59_e2e_flow.py
+
+실패가 하나라도 있으면 종료 코드 1을 돌려준다(pytest처럼 CI·재실행 판단에 쓸 수 있게).
 
 docs/domain/review-e2e-check.md 3절에 같은 명령이 있다.
 """
@@ -21,9 +28,25 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# stepping-stone 코드는 -main(읽기 전용)에서만 불러온다. stepping-stone/backend는 패키지
-# 설치(.venv)만 빌려 쓰고, app 코드 자체는 이 경로를 쓰지 않는다 (stepping-stone 파일 수정 금지)
-BACKEND_DIR = Path.home() / "Desktop" / "stepping-stone-main" / "backend"
+
+def _resolve_backend_dir():
+    """stepping-stone-main/backend 경로. STEPPING_STONE_BACKEND 환경 변수로 바꿀 수 있고,
+    없으면 기본값(~/Desktop/stepping-stone-main/backend)을 쓴다. stepping-stone 쪽 파일은
+    하나도 고치지 않는다 — 여기서는 sys.path에 넣어 읽기만 한다 (scripts/l3_token_check.py와 같은 방식)."""
+    backend = os.environ.get("STEPPING_STONE_BACKEND", "~/Desktop/stepping-stone-main/backend")
+    backend_path = Path(backend).expanduser().resolve()
+    if not (backend_path / "app" / "llm.py").is_file():
+        print(
+            f"{backend_path} 안에 app/llm.py가 없습니다. STEPPING_STONE_BACKEND 환경 변수로 "
+            "stepping-stone-main/backend 경로를 넣어 주세요 "
+            "(예: STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend).",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    return backend_path
+
+
+BACKEND_DIR = _resolve_backend_dir()
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
@@ -46,22 +69,33 @@ from app.main import app  # noqa: E402
 RESULTS = []  # (번호, 단계 이름, 통과 여부(bool|None), 비고)
 
 
-def record(number, label, method, path, resp, expect_status, expect_note, passed=None, note=""):
-    """한 단계 출력. passed를 안 주면 status_code == expect_status로 자동 판정한다."""
+def record(number, label, method, path, resp, expect_status, expect_note, expect_code=None, note=""):
+    """한 단계 출력. status_code == expect_status로 판정한다.
+
+    expect_code를 주면(오류 코드가 기대값인 단계) body.detail.code == expect_code까지 같이
+    봐서, 상태 코드만 맞고 오류 코드가 다른 경우(예: 409는 맞는데 DRAFT_NOT_EDITABLE이 아니라
+    다른 409 코드)를 FAIL로 잡는다.
+    """
     try:
         body = resp.json()
     except ValueError:
         body = resp.text
-    if passed is None:
-        passed = resp.status_code == expect_status
+    passed = resp.status_code == expect_status
+    actual_code = None
+    if passed and expect_code is not None:
+        actual_code = body.get("detail", {}).get("code") if isinstance(body, dict) else None
+        passed = actual_code == expect_code
     mark = "PASS" if passed else "FAIL"
     print(f"\n[{number}] {label}")
     print(f"  요청: {method} {path}")
     print(f"  상태 코드: {resp.status_code} (기대: {expect_status})")
+    if expect_code is not None:
+        print(f"  오류 코드: {actual_code} (기대: {expect_code})")
     print(f"  응답 핵심 필드: {json.dumps(body, ensure_ascii=False)[:500]}")
     print(f"  기대값: {expect_note}")
     print(f"  판정: {mark}" + (f" — {note}" if note else ""))
     RESULTS.append((number, label, passed, note))
+    return passed
 
 
 def draft_state(client, draft_id):
@@ -357,6 +391,7 @@ def main():
             "A8", "review:start 없이 검토 요청 (startReview 버그 재현)", "POST",
             f"/api/drafts/{draft_a}/review:request", res, 409,
             "409 DRAFT_STEP_INVALID — 0절 분석대로, 화면이 review:start를 안 부르면 이 요청은 항상 막힌다",
+            expect_code="DRAFT_STEP_INVALID",
         )
 
         res = client.post(f"/api/drafts/{draft_a}/review:start")
@@ -378,6 +413,7 @@ def main():
             if s["form_field_id"] == a_required and s["suggested_text"]
         )
         print(f"  토큰 보존 확인: {'PASS' if kept_tokens else 'FAIL'}")
+        RESULTS.append(("A10-token", "A10 토큰 보존 확인", kept_tokens, ""))
 
         res = client.post(
             f"/api/drafts/{draft_a}:complete",
@@ -402,6 +438,7 @@ def main():
             "[점검표 8번 기존 기대값과 다름] :revert는 step='review' AND status='수정' 조건의 UPDATE 1개뿐이라,"
             " :complete가 status를 성공/반려로 바꾼 뒤에는 항상 409 REVERT_NOT_ALLOWED — 성공 뒤에는 되돌릴 수 없다"
             f" (현재 draft 상태: {state_a['status']}/{state_a['step']})",
+            expect_code="REVERT_NOT_ALLOWED",
         )
         print(
             "  → Draft A는 되돌리기 전용 플로우를 더 보여줄 수 없으므로(상태가 '수정'이 아님),"
@@ -510,6 +547,7 @@ def main():
         record(
             "C-timeout", "L1 타임아웃 재현", "POST", f"/api/drafts/{draft_c}/fields:infer", res, 502,
             "502 LLM_CALL_FAILED (urlopen이 TimeoutError를 던지면 _call_gemini가 LLMCallError로 바꾼다)",
+            expect_code="LLM_CALL_FAILED",
         )
 
         with call_with_urlopen_exception(http_error(429, "Too Many Requests")):
@@ -517,6 +555,7 @@ def main():
         record(
             "C-429", "L1 429(rate limit) 재현", "POST", f"/api/drafts/{draft_c}/fields:infer", res, 502,
             "502 LLM_CALL_FAILED (urllib.error.HTTPError(429)도 URLError라 같은 처리)",
+            expect_code="LLM_CALL_FAILED",
         )
 
         with call_with_urlopen_exception(http_error(503, "Service Unavailable")):
@@ -524,6 +563,7 @@ def main():
         record(
             "C-503", "L1 503(서버 과부하) 재현", "POST", f"/api/drafts/{draft_c}/fields:infer", res, 502,
             "502 LLM_CALL_FAILED — timeout·429·503 모두 같은 코드 하나로만 응답, 화면에서 원인 구분 불가",
+            expect_code="LLM_CALL_FAILED",
         )
 
         # ── Draft D: L3(review:request) 실패 모드 — timeout / 429 / 503 ────
@@ -555,6 +595,7 @@ def main():
         record(
             "D-timeout", "L3 타임아웃 재현", "POST", f"/api/drafts/{draft_d}/review:request", res, 502,
             "502 LLM_CALL_FAILED, review_count 증가 안 함(호출부가 실패로 처리)",
+            expect_code="LLM_CALL_FAILED",
         )
 
         with call_with_urlopen_exception(http_error(429, "Too Many Requests")):
@@ -562,6 +603,7 @@ def main():
         record(
             "D-429", "L3 429 재현", "POST", f"/api/drafts/{draft_d}/review:request", res, 502,
             "502 LLM_CALL_FAILED",
+            expect_code="LLM_CALL_FAILED",
         )
 
         with call_with_urlopen_exception(http_error(503, "Service Unavailable")):
@@ -569,6 +611,7 @@ def main():
         record(
             "D-503", "L3 503 재현", "POST", f"/api/drafts/{draft_d}/review:request", res, 502,
             "502 LLM_CALL_FAILED — timeout·429·503 모두 같은 코드 하나, L1과 동일",
+            expect_code="LLM_CALL_FAILED",
         )
 
     # ── 요약 ──────────────────────────────────────────────────────────
@@ -582,7 +625,8 @@ def main():
     fail_count = len(RESULTS) - pass_count
     print(f"\n총 {len(RESULTS)}건 중 PASS {pass_count}건, FAIL {fail_count}건")
     print(f"\n임시 DB·업로드 폴더: {TMP_DIR} (스크립트 종료 뒤에도 남아 있음, 필요 없으면 지워도 됨)")
+    return fail_count
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(1 if main() else 0)

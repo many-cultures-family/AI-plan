@@ -96,11 +96,17 @@ npm run dev
 ```bash
 cd ~/Downloads/AI-service-t59
 ~/Desktop/stepping-stone/backend/.venv/bin/python3 scripts/t59_e2e_flow.py
+
+# stepping-stone-main/backend가 기본 경로(~/Desktop/stepping-stone-main/backend)와 다르면
+# scripts/l3_token_check.py와 같은 방식으로 STEPPING_STONE_BACKEND를 넣는다
+STEPPING_STONE_BACKEND=/다른/경로/stepping-stone-main/backend \
+~/Desktop/stepping-stone/backend/.venv/bin/python3 scripts/t59_e2e_flow.py
 ```
 
 - Python은 반드시 `~/Desktop/stepping-stone/backend/.venv/bin/python3`(3.14)를 쓴다. 저장소 루트의 `.venv`는 쓰지 않는다.
 - 매번 임시 SQLite DB·업로드 폴더(`/var/folders/.../t59-e2e-*`)를 새로 만들어 돌기 때문에 몇 번을 다시 돌려도 항상 같은 결과가 나온다(pytest와 비슷하게 반복 실행 가능).
-- 끝나면 29건(A1~A12·B1~B11·C-timeout/429/503·D-timeout/429/503)의 요청·상태 코드·응답·판정을 순서대로 출력하고, 마지막에 PASS/FAIL 요약을 보여준다. 2026-12-07 이 Mac에서는 29건 모두 PASS.
+- 실패가 하나라도 있으면 종료 코드 1(성공하면 0)을 돌려준다 — `echo $?`로 확인하거나 CI에서 그대로 성공/실패 판정에 쓸 수 있다. 오류가 기대되는 단계(startReview 버그 재현, L1·L3 실패 모드)는 상태 코드뿐 아니라 응답의 `detail.code`까지 같이 맞는지 본다(상태 코드만 맞고 오류 코드가 다른 경우도 FAIL로 잡는다).
+- 끝나면 30건(A1~A12·A10-token·B1~B11·C-timeout/429/503·D-timeout/429/503)의 요청·상태 코드·오류 코드·응답·판정을 순서대로 출력하고, 마지막에 PASS/FAIL 요약을 보여준다. 2026-12-07 이 Mac에서는 30건 모두 PASS.
 - 프론트엔드 테스트(`AnswerReviewPage` 관련, 4번 항목)는 `stepping-stone-main`에서 돌렸다(이 저장소엔 프론트 코드가 없다):
 
 ```bash
