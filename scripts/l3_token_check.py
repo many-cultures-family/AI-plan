@@ -25,6 +25,20 @@ app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 �
 적용하고(그대로_통과/서버가_걸러냄 집계), `_compare_with_review`가 --fake에서
 `app.review._keep_suggestion`과 같은 결과를 내는지 대조한다.
 
+통계만 찍고 끝나면 토큰이 매번 깨져도 자동 검사가 조용히 성공(exit 0)으로 끝난다는
+지적을 받았다(stepping-stone PR #90 리뷰 코멘트, `l1_consistency_check.py`의 같은
+문제). `judge()`가 분류 결과를 보고 통과/실패를 가르고, 실제 호출 경로는 실패 시
+0이 아닌 종료 코드를 돌려준다. `--fake`는 `_run_judge_checks()`로 judge() 자체를
+고정 응답(Counter) 실패 사례로 미리 검증한다.
+
+토큰 보존과 원래 값 노출은 따로 본다(AI-plan #160 두 번째 리뷰). 토큰을 그대로 두고
+원래 값을 덧붙인 제안은 토큰 분류로는 전부 그대로_남음, 서버 ⑦도 통과라서
+`find_original_value_leaks`로 응답마다 원래 값이 나왔는지 따로 세어 judge()에 넘긴다.
+노출 검사는 suggested_text뿐 아니라 explanation(사용자에게 그대로 보이는 제안 이유)도 보고,
+suggested_text가 null인 질문 의도·보충 제안도 건너뛰지 않는다(#160 세 번째 리뷰).
+`--fake`의 `_run_leak_regression_check()`가 그 고정 응답들을 tally → judge로 돌려 실패로
+잡히는지 확인한다.
+
 사용법 (AI-plan 루트에서):
   가짜 응답으로 분류 로직만 검증(네트워크 호출 없음, 커밋 전 확인용):
     ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check --fake
@@ -33,6 +47,14 @@ app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 �
     STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend \
     GEMINI_API_KEY=... GEMINI_MODEL=gemini-3.5-flash \
     ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check --runs 5
+
+  실제 응답 시간을 보려고 app의 20초 타임아웃보다 길게 기다려야 할 때(--timeout):
+    이 스크립트 실행 중에만 urllib.request.urlopen의 timeout을 monkeypatch로 바꾼다.
+    stepping-stone 쪽 app/llm.py는 고치지 않는다. 기본값은 app과 같은 20초다.
+    STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend \
+    GEMINI_API_KEY=... GEMINI_MODEL=gemini-3.5-flash \
+    ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check \
+      --runs 1 --timeout 120 --max-retries 0
 """
 
 import argparse
@@ -50,6 +72,9 @@ DEFAULT_SLEEP = 20.0
 DEFAULT_MAX_RETRIES = 5
 DEFAULT_RETRY_DELAY = 30.0
 EXPECTED_MODEL = "gemini-3.5-flash"
+# app/llm.py _call_gemini의 urlopen(request, timeout=20)과 같은 값. --timeout으로 바꾸면
+# 이 스크립트 실행 중에만 monkeypatch로 urlopen의 timeout을 덮어쓴다(app 코드는 안 고침)
+DEFAULT_TIMEOUT = 20.0
 
 # Gemini 무료 등급 쿼터 초과(429)·일시 과부하(503)만 재시도 대상이다. timeout·other는 바로 실패 처리한다
 RETRYABLE_CATEGORIES = ("429", "503")
@@ -233,6 +258,41 @@ def server_would_keep(suggested_text, sent_tokens):
     return all(b in sent_tokens for b in BRACKETED_RE.findall(suggested_text))
 
 
+def find_original_value_leaks(suggested_text):
+    """suggested_text 안에 ORIGINAL_VALUES의 원래 값이 그대로 나온 토큰 목록(정렬)을 돌려준다.
+
+    classify_field의 '원래_값으로_복원됨'은 토큰이 자리에서 사라졌을 때만 원래 값을 찾는다.
+    그래서 토큰은 그대로 두고 원래 값을 따로 덧붙인 응답(예: "... [이름1]... 응우옌반아")은
+    토큰이 전부 그대로_남음이라 그쪽에서는 안 잡힌다(AI-plan #160 두 번째 리뷰 코멘트).
+    토큰 보존과 원래 값 노출은 동시에 일어날 수 있으므로 토큰별 분류와 따로, 응답 기준으로
+    센다. 다른 칸 토큰의 원래 값이 나와도 노출이므로 그 칸에 보낸 토큰으로 좁히지 않는다.
+    서버 ⑦ 필터(server_would_keep)는 대괄호 글자만 보므로 이 경우를 그대로 통과시킨다.
+    """
+    if not suggested_text:
+        return []
+    return sorted(t for t, v in ORIGINAL_VALUES.items() if v in suggested_text)
+
+
+# 사용자에게 보이는 제안 글자 칸. llm.py L3 스키마: 맞춤법·문법은 suggested_text와 explanation,
+# 질문 의도·보충은 suggested_text가 null이고 explanation만 있다
+LEAK_CHECK_KEYS = ("suggested_text", "explanation")
+
+
+def find_suggestion_leaks(suggestion):
+    """제안 하나의 LEAK_CHECK_KEYS 칸마다 원래 값이 나온 토큰 목록을 돌려준다(빈 칸은 뺀다).
+
+    kind와 상관없이 모든 제안을 본다. suggested_text가 null이어도 explanation은 화면에
+    그대로 보이므로 건너뛰지 않는다. 예: {"explanation": ["[이름1]"]}
+    """
+    found = {}
+    for key in LEAK_CHECK_KEYS:
+        value = suggestion.get(key)
+        leaks = find_original_value_leaks(value) if isinstance(value, str) else []
+        if leaks:
+            found[key] = leaks
+    return found
+
+
 def classify_failure(message):
     lower = message.lower()
     if "timed out" in lower or "timeout" in lower:
@@ -308,12 +368,27 @@ def tally(results):
     counts = Counter()
     no_suggestion = Counter()
     new_token_total = 0
+    leak_total = 0
+    leak_log = []
     server_filter_counts = Counter()
     details_log = []
 
     for call_idx, result in enumerate(results):
         if not result["ok"]:
             continue
+        # 원래 값 노출: 토큰 분류와 따로, 모든 제안(질문 의도·보충 포함)의 모든 글자 칸을 본다
+        for s in result["suggestions"]:
+            found = find_suggestion_leaks(s)
+            if found:
+                leak_total += sum(len(v) for v in found.values())
+                leak_log.append(
+                    {
+                        "call": call_idx + 1,
+                        "form_field_id": s.get("form_field_id"),
+                        "kind": s.get("kind"),
+                        "노출": found,
+                    }
+                )
         by_field = {}
         for s in result["suggestions"]:
             if s.get("suggested_text"):
@@ -346,7 +421,62 @@ def tally(results):
                         "서버_판정": "그대로_통과" if keep else "서버가_걸러냄",
                     }
                 )
-    return counts, no_suggestion, new_token_total, server_filter_counts, details_log
+    return (
+        counts,
+        no_suggestion,
+        new_token_total,
+        server_filter_counts,
+        leak_total,
+        leak_log,
+        details_log,
+    )
+
+
+def judge(counts, new_token_total=0, server_filter_counts=None, original_value_leaks=0):
+    """측정 결과가 '통과'인지 '실패'인지 가른다. 통계만 찍고 끝나면 토큰이 매번 깨져도
+    자동 검사가 조용히 성공(exit 0)으로 끝난다는 지적(stepping-stone PR #90 리뷰 코멘트,
+    `l1_consistency_check.py`의 같은 문제)을 L3 쪽에도 반영한다.
+
+    실패로 보는 경우:
+    - 분류할 토큰이 아예 없음(호출이 전부 실패했거나 제안이 모두 비어 비교할 응답이 없음)
+    - 토큰이 하나라도 그대로_남음이 아니었음(사라짐·변형됨·원래_값으로_복원됨 중 하나라도 1건 이상)
+    - 서버 ⑦ 필터가 버릴 제안이 하나라도 있음(server_filter_counts의 '서버가_걸러냄' > 0).
+      AI-plan #160 리뷰 코멘트: 입력 토큰을 전부 보존하면서 새 토큰 하나만 더 생긴
+      응답은 토큰별 분류만 보면 100% 그대로_남음이라 통과로 보이지만, 그 제안은 서버가
+      ⑦에서 통째로 버린다(review.py `_keep_suggestion`) — 사용자에게 아무 제안도
+      전달되지 않으므로 성공이라고 볼 수 없다. new_token_total은 이유 메시지에만 쓴다
+      (서버_걸러냄 쪽이 더 넓은 조건이라 판정은 그걸로 하고, 새 토큰 개수는 참고용).
+    - 제안에 원래 값이 그대로 나옴(original_value_leaks > 0, find_suggestion_leaks 합 —
+      suggested_text·explanation 모두, suggested_text가 null인 제안 포함).
+      AI-plan #160 두 번째 리뷰 코멘트: 토큰을 그대로 두고 원래 값을 덧붙이면 토큰 분류는
+      전부 그대로_남음, 서버 ⑦도 통과라 위 두 조건으로는 못 잡는다. 토큰 보존과 따로 본다.
+
+    (통과 여부, 이유 문자열 목록)을 돌려준다. 통과면 이유는 빈 리스트다.
+    """
+    server_filter_counts = server_filter_counts or Counter()
+    reasons = []
+    if sum(counts.values()) == 0:
+        reasons.append("분류할 토큰이 없음(호출이 전부 실패했거나 제안이 모두 비었음)")
+    else:
+        bad = sum(counts.get(k, 0) for k in ("사라짐", "변형됨", "원래_값으로_복원됨"))
+        if bad:
+            reasons.append(
+                f"토큰이 그대로 남지 않은 경우 {bad}건"
+                "(사라짐·변형됨·원래_값으로_복원됨 합)"
+            )
+    filtered = server_filter_counts.get("서버가_걸러냄", 0)
+    if filtered:
+        reasons.append(
+            f"서버 ⑦ 필터가 버릴 제안이 {filtered}건 있음"
+            f"(새_토큰_생성 {new_token_total}개 포함 가능 — 입력 토큰은 전부"
+            " 그대로_남아도 서버가 그 제안째 버림)"
+        )
+    if original_value_leaks:
+        reasons.append(
+            f"제안에 원래 값이 그대로 나온 경우 {original_value_leaks}건"
+            "(토큰 보존과 별개 — 서버 ⑦ 필터도 통과시킴)"
+        )
+    return not reasons, reasons
 
 
 def report(results):
@@ -369,33 +499,57 @@ def report(results):
         f" {near_timeout}/{len(all_timings)}건"
     )
 
-    counts, no_suggestion, new_token_total, server_filter_counts, details_log = tally(
-        results
-    )
+    (
+        counts,
+        no_suggestion,
+        new_token_total,
+        server_filter_counts,
+        leak_total,
+        leak_log,
+        details_log,
+    ) = tally(results)
     total = sum(counts.values())
     if total == 0:
         print("\n분류할 토큰이 없습니다(제안이 모두 비었거나 전부 실패).")
-        return
-    print(f"\n입력 토큰 기준 분류 (분류 대상 {total}개):")
-    for key in CLASSIFICATIONS:
-        n = counts.get(key, 0)
-        print(f"  {key}: {n}개 ({n / total * 100:.1f}%)")
-    if no_suggestion:
-        print(f"\n제안 없음(칸별 건수, 위 비율에서 제외): {dict(no_suggestion)}")
+    else:
+        print(f"\n입력 토큰 기준 분류 (분류 대상 {total}개):")
+        for key in CLASSIFICATIONS:
+            n = counts.get(key, 0)
+            print(f"  {key}: {n}개 ({n / total * 100:.1f}%)")
+        if no_suggestion:
+            print(f"\n제안 없음(칸별 건수, 위 비율에서 제외): {dict(no_suggestion)}")
 
-    print(f"\n응답 기준 집계 (suggested_text가 있던 응답 {sum(server_filter_counts.values())}건):")
-    print(f"  새_토큰_생성(입력에 없던 토큰이 나타난 횟수 합): {new_token_total}개")
-    print(f"  서버 ⑦ 필터 적용 시: {dict(server_filter_counts)}")
-
-    print("\n세부 기록:")
-    for entry in details_log:
         print(
-            f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}"
-            f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']}):"
+            f"\n응답 기준 집계 (suggested_text가 있던 응답 {sum(server_filter_counts.values())}건):"
         )
-        for r in entry["results"]:
-            extra = f" -> {r['변형']}" if "변형" in r else ""
-            print(f"    {r['token']}: {r['classification']}{extra}")
+        print(f"  새_토큰_생성(입력에 없던 토큰이 나타난 횟수 합): {new_token_total}개")
+        print(f"  서버 ⑦ 필터 적용 시: {dict(server_filter_counts)}")
+        print(
+            "  원래_값_노출(모든 제안의 suggested_text·explanation에 원래 값이 나온 횟수 합):"
+            f" {leak_total}건"
+        )
+        for entry in leak_log:
+            print(
+                f"    [호출 {entry['call']}] 칸 {entry['form_field_id']} ({entry['kind']}):"
+                f" {entry['노출']}"
+            )
+
+        print("\n세부 기록:")
+        for entry in details_log:
+            print(
+                f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}"
+                f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']}):"
+            )
+            for r in entry["results"]:
+                extra = f" -> {r['변형']}" if "변형" in r else ""
+                print(f"    {r['token']}: {r['classification']}{extra}")
+
+    passed, reasons = judge(counts, new_token_total, server_filter_counts, leak_total)
+    print(
+        f"\n판정: {'통과' if passed else '실패'}"
+        + ("" if passed else f" — {'; '.join(reasons)}")
+    )
+    return passed, reasons
 
 
 # ── --fake: 네트워크 호출 없이 분류 로직만 검증한다 ──
@@ -645,6 +799,177 @@ def _run_scenario_checks():
     return all_ok
 
 
+# ── judge()가 실패를 실제로 실패로 잡는지 고정 응답(Counter)으로 확인한다 (stepping-stone
+# PR #90 리뷰 코멘트 반영 — 판정 없이 통계만 찍으면 나쁜 결과도 조용히 통과로 끝난다) ──
+_JUDGE_CHECKS = [
+    {
+        "name": "실패 사례 1: 토큰이 깨짐(사라짐 1건 포함)",
+        "counts": Counter({"그대로_남음": 5, "사라짐": 1}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 6}),
+        "expected_passed": False,
+    },
+    {
+        "name": "실패 사례 2: 분류할 토큰이 아예 없음(호출 전부 실패)",
+        "counts": Counter(),
+        "new_token_total": 0,
+        "server_filter_counts": Counter(),
+        "expected_passed": False,
+    },
+    {
+        "name": "실패 사례 3(#160 리뷰): 입력 토큰은 전부 그대로_남음인데 새 토큰이 "
+        "생겨 서버가 그 제안을 버림",
+        "counts": Counter({"그대로_남음": 5}),
+        "new_token_total": 1,
+        "server_filter_counts": Counter({"서버가_걸러냄": 1, "그대로_통과": 4}),
+        "expected_passed": False,
+    },
+    {
+        "name": "실패 사례 4(#160 두 번째 리뷰): 토큰은 전부 그대로_남음·서버도 통과인데 "
+        "원래 값이 함께 노출됨",
+        "counts": Counter({"그대로_남음": 4}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 1}),
+        "original_value_leaks": 1,
+        "expected_passed": False,
+    },
+    {
+        "name": "통과 사례: 전부 그대로_남음이고 서버도 전부 통과",
+        "counts": Counter({"그대로_남음": 5}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 5}),
+        "expected_passed": True,
+    },
+]
+
+
+def _run_judge_checks():
+    print("판정 함수(judge) 자체 점검:")
+    all_ok = True
+    for case in _JUDGE_CHECKS:
+        passed, reasons = judge(
+            case["counts"],
+            case["new_token_total"],
+            case["server_filter_counts"],
+            case.get("original_value_leaks", 0),
+        )
+        ok = passed == case["expected_passed"] and (passed or reasons)
+        all_ok = all_ok and ok
+        print(f"  [{'OK' if ok else 'FAIL'}] {case['name']} (이유: {reasons or '없음'})")
+    print()
+    return all_ok
+
+
+def _clean_suggestion(answer):
+    """토큰을 손대지 않은 깨끗한 맞춤법 제안(원래 값 없음)."""
+    return {
+        "form_field_id": answer["form_field_id"],
+        "kind": "맞춤법",
+        "suggested_text": answer["masked_text"],
+        "explanation": _FAKE_EXPLANATION,
+    }
+
+
+def _leak_regression_cases():
+    """원래 값 노출 고정 응답들. 각 경우는 토큰 분류·서버 판정만으로는 통과라서,
+    판정이 실패해야 하는 이유가 노출 하나뿐이도록 다른 칸은 깨끗한 제안으로 채운다."""
+    first, *rest = SAMPLE_ANSWERS
+    name = ORIGINAL_VALUES["[이름1]"]
+    clean_rest = [_clean_suggestion(a) for a in rest]
+    return [
+        {
+            "name": "suggested_text 끝에 원래 값 덧붙임(#160 두 번째 리뷰)",
+            "suggestions": [
+                {
+                    **_clean_suggestion(first),
+                    "suggested_text": f"{first['masked_text']} {name}",
+                },
+                *clean_rest,
+            ],
+        },
+        {
+            "name": "suggested_text는 깨끗하고 explanation에만 원래 값(#160 세 번째 리뷰)",
+            "suggestions": [
+                {**_clean_suggestion(first), "explanation": f"{name} 님, 맞춤법을 고쳤어요."},
+                *clean_rest,
+            ],
+        },
+        {
+            "name": "질문 의도 제안(suggested_text null)의 explanation에 원래 값",
+            "suggestions": [
+                _clean_suggestion(first),
+                *clean_rest,
+                {
+                    "form_field_id": first["form_field_id"],
+                    "kind": "질문 의도",
+                    "suggested_text": None,
+                    "explanation": f"{name} 씨가 한국에 온 이유를 더 써 주세요.",
+                },
+            ],
+        },
+        {
+            "name": "보충 제안(suggested_text null)의 explanation에 원래 값",
+            "suggestions": [
+                _clean_suggestion(first),
+                *clean_rest,
+                {
+                    "form_field_id": rest[0]["form_field_id"],
+                    "kind": "보충",
+                    "suggested_text": None,
+                    "explanation": f"연락처 {ORIGINAL_VALUES['[전화번호1]']}도 적어 주세요.",
+                },
+            ],
+        },
+    ]
+
+
+def _run_leak_regression_check():
+    """원래 값 노출 고정 응답을 tally → judge 그대로 거쳐, 노출 이유로 실패하는지 본다.
+
+    두 번째 리뷰: 토큰을 그대로 둔 채 suggested_text 끝에 원래 값을 덧붙이면 (True, []).
+    세 번째 리뷰: 같은 값을 explanation에만 넣거나, suggested_text가 null인 질문 의도·보충
+    제안에 넣어도 통과했다. 대조로 노출 없는 응답은 통과하는지도 본다.
+    """
+    print("원래 값 노출 고정 응답 점검(#160 두 번째·세 번째 리뷰):")
+    all_ok = True
+    clean = [{"ok": True, "suggestions": [_clean_suggestion(a) for a in SAMPLE_ANSWERS]}]
+    cases = [(c["name"], [{"ok": True, "suggestions": c["suggestions"]}], False)
+             for c in _leak_regression_cases()]
+    cases.append(("대조: 노출 없는 깨끗한 응답", clean, True))
+    for name, results, expected_passed in cases:
+        counts, _, new_tokens, server_counts, leaks, leak_log, _ = tally(results)
+        passed, reasons = judge(counts, new_tokens, server_counts, leaks)
+        leak_reason = any("원래 값" in r for r in reasons)
+        if expected_passed:
+            ok = passed and leaks == 0
+        else:
+            # 노출 말고 다른 이유(토큰 깨짐·서버 거절·분류 대상 없음)로 실패하면 이 점검이 의미가 없다
+            ok = (not passed) and leak_reason and len(reasons) == 1
+        all_ok = all_ok and ok
+        print(
+            f"  [{'OK' if ok else 'FAIL'}] {name}"
+            f" (노출 {leaks}건 {[e['노출'] for e in leak_log]},"
+            f" 판정 {'통과' if passed else '실패'}, 이유: {reasons or '없음'})"
+        )
+    print()
+    return all_ok
+
+
+def _install_timeout_patch(timeout_seconds):
+    """app/llm.py _call_gemini가 쓰는 urllib.request.urlopen(timeout=20) 호출의 타임아웃을
+    이 스크립트 실행 중에만 바꾼다. llm.py는 `import urllib.request`만 하고 호출할 때마다
+    urllib.request.urlopen을 새로 찾아보므로, 여기서 그 전역 urlopen을 감싸 timeout
+    인자만 덮어써도 stepping-stone 쪽 파일은 한 글자도 고치지 않는다."""
+    import urllib.request as _urllib_request
+
+    original_urlopen = _urllib_request.urlopen
+
+    def _patched_urlopen(request, timeout=None, *args, **kwargs):
+        return original_urlopen(request, timeout=timeout_seconds, *args, **kwargs)
+
+    _urllib_request.urlopen = _patched_urlopen
+
+
 def _install_fake_gemini():
     state = {"i": 0}
 
@@ -684,16 +1009,33 @@ def parse_args(argv):
         action="store_true",
         help="실제 Gemini 호출 없이 손으로 쓴 가짜 응답 5개로 분류 로직만 검증한다",
     )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help=(
+            f"urlopen 타임아웃 초(기본 {DEFAULT_TIMEOUT:g} — app과 같은 값). "
+            "이 스크립트 실행 중에만 monkeypatch로 바꾼다(app/llm.py는 고치지 않음)"
+        ),
+    )
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
+    print(f"타임아웃: {args.timeout:g}초(앱 기본 {DEFAULT_TIMEOUT:g}초)")
+    _install_timeout_patch(args.timeout)
 
     if args.fake:
         _compare_with_review()
         if not _run_scenario_checks():
             print("지정된 경우 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
+            return 1
+        if not _run_judge_checks():
+            print("판정 함수 자체 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
+            return 1
+        if not _run_leak_regression_check():
+            print("원래 값 노출 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
             return 1
         _install_fake_gemini()
         runs = len(_FAKE_SEQUENCE)
@@ -701,6 +1043,10 @@ def main(argv=None):
             print("--fake 모드는 --runs를 무시하고 가짜 응답 개수(5회)만큼 돌립니다.")
         print(f"[가짜 응답 모드] 실제 Gemini 호출 없음. 분류 로직 검증 {runs}회 예정\n")
         results = run_calls(runs, 0, 0, 0)
+        # 아래 5회 시뮬레이션은 일부러 '깨진' 응답을 섞어 뒀으므로(사라짐·변형됨·복원됨
+        # 사례) report()가 찍는 판정은 실패로 나오는 게 정상이다 — 분류 로직이 그 깨진
+        # 사례를 올바르게 잡아내는지 보는 것이지, 이 가짜 실행 자체의 성패가 아니다.
+        # --fake의 성패는 위 _run_scenario_checks·_run_judge_checks로만 가른다.
         report(results)
         return 0
 
@@ -728,7 +1074,10 @@ def main(argv=None):
     )
 
     results = run_calls(args.runs, args.sleep, args.max_retries, args.retry_delay)
-    report(results)
+    passed, reasons = report(results)
+    if not passed:
+        print(f"\n판정 실패로 비정상 종료합니다 — {'; '.join(reasons)}", file=sys.stderr)
+        return 1
     return 0
 
 
