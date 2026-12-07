@@ -58,6 +58,38 @@
 | 8 | 되돌리기(④) | 검토 단계(step=review)인 작성 건에서 "다시 작성하기" 클릭 | 작성 화면으로 돌아감, 목록에 "작성 단계로 돌아갔어요..." 토스트 | **두 경우로 갈림(0-1절 신규 발견)**. (a) 아직 `status=수정`인 검토 단계(Draft B, `B8`, `:complete` 호출 전): `200 {"id":...,"status":"수정","step":"writing"}` — 기대대로 작성 단계로 돌아감. (b) `:complete`로 이미 `성공`이 된 뒤(Draft A, `A12`): **409 `REVERT_NOT_ALLOWED`** — 체크리스트가 전제한 "검토 단계면 된다"는 가정과 달리 `status`도 `수정`이어야 해서, 최종 확인 뒤에는 되돌릴 수 없음 | (a) 통과 / (b) **불일치 — 신규 발견, 0-1절·PR 공유 대상** | 화면 "다시 작성하기" 버튼이 `성공`·`반려` 카드에도 보이는지는 화면 미실행이라 확인 못함(`DraftListPage.jsx` 코드 재확인 필요) |
 | 9 | 되돌린 뒤 다시 검토(⑤) | 8번 직후 다시 작성 → 검토 화면 재진입 → 검토 요청 | 1번과 같은 간극이 재현되는지, 재현되지 않는다면 `review_count`가 되돌리기 전 값에서 이어지는지 확인 | Draft B `B9`(되돌린 뒤 `review:start` 재호출 → 200, step=review)·`B10`(되돌린 뒤 `review:request` 재호출 → 200, suggestions 재확인, 토큰 보존 그대로) 모두 통과. `review_count`는 응답에 노출되지 않아 API만으로 숫자를 직접 비교하진 못했다(코드(`review.py` `UPDATE ... review_count = review_count + 1`, 초기화 구문 없음)로 미루어 되돌리기 전 값에서 이어질 것으로 봄 — 5회 소진 뒤 409는 기존 `tests/test_us05_review_request.py::test_review_request_limit`가 이미 커버함) | 통과 | review:start는 `scripts/t59_e2e_flow.py` B6·B9에서 매번 명시적으로 호출했다 — 1번 간극(화면이 review:start를 안 부름)은 화면 코드 문제이지 서버 문제가 아니므로 서버만 보면 여기서는 재현되지 않는다 |
 
+## 2-1. 시연 합격 판정용 점검표 (t84, 박승목)
+
+**화면 확인 전제 조건:** 화면이 `review:start`를 부르지 않는 0절 간극이 풀린 코드로 확인해야 아래 표의 검토 화면 관련 클릭 결과가 뜻이 있다. 2026-12-07 `stepping-stone` `origin/main`(`d86c00d`)에서 `frontend/src` 전체를 `review:start`·`review/start`·`startReview`로 다시 검색한 결과, `api/review.js:13`(주석)·`:18`(정의)·`:19`(본문)만 나오고 호출부는 0건이다 — **main에서는 아직 고쳐지지 않았다.** 고치는 변경은 `stepping-stone` PR #101(`fix/writing-review-start-kimwonu-bit`, 커밋 `799ec7e` "가상 작성 화면에서 review:start를 불러 검토 화면으로 넘어가게 함")에 있고 2026-12-07 기준 열려 있다(병합 전).
+
+- 샘플: `scripts/t59_e2e_flow.py`가 만드는 가짜 개인정보 PDF "자녀돌봄 휴직 신청서" 1쪽 (아래 표에서는 "자녀돌봄 휴직 신청서"로 줄여 쓴다)
+- 커밋: `stepping-stone` `d86c00d`(origin/main, 스크래치 worktree로 받아 `STEPPING_STONE_BACKEND`로 지정) / `AI-plan` `dded9bc`(t84 브랜치, A10 판정 수정 커밋 — 이 스크립트로 돌림)
+- 실행: 2026-12-07, 박승목 Mac, Python `stepping-stone/backend/.venv/bin/python3`(3.14.7). Gemini(L1·L3)는 스크립트의 고정 응답, EasyOCR은 실제 실행. 실행 전 `~/.EasyOCR`가 없어 첫 인식에서 모델(`craft_mlt_25k.pth`, `korean_g2.pth`)을 받았다
+- 자동 결과: **총 30건, PASS 30건, FAIL 0건, 종료 코드 0.** 이효상 기록(3절 "30건 모두 PASS")과 번호별 판정이 같다(다른 번호 없음). 이효상 실행의 `stepping-stone` 커밋은 문서에 적혀 있지 않아 같은 코드였는지는 `확인 필요`
+- A10 판정 수정(#165 리뷰): 수정 전 스크립트는 고정 L3 응답을 빈 `suggestions`로 바꿔도 30건 PASS·종료 코드 0이었다. 수정 뒤 같은 조건에서 A10·A10-token·B7·B10이 FAIL(26건 PASS·4건 FAIL), 종료 코드 1. 3·7·9행의 API 결과는 수정 뒤 다시 돌린 결과다
+- "직접 클릭 결과"는 박승목이 자기 Mac에서 채운다. AI가 채우지 않는다. "판정"은 클릭 결과까지 채운 뒤 정한다
+
+| # | 항목 | 샘플명 | 커밋 | 기대값 | API 자동 결과 (실제) | 직접 클릭 결과 (실제) | 판정 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `review:start` 간극 (2절 1행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `review:start` 없이 검토 요청하면 `409 DRAFT_STEP_INVALID`. 화면은 "답변 검토하기" 버튼이 안 뜨거나 주소로 들어가면 같은 409 문구 | A8: `409 {"detail":{"code":"DRAFT_STEP_INVALID"}}` | 미실행 | 보류 |
+| 2 | EasyOCR 첫 실행 모델 다운로드 (2절 2행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `~/.EasyOCR`가 비어 있으면 첫 인식에서 모델을 받고 인식이 끝남 | 실행 전 `~/.EasyOCR` 없음 → 첫 실행에서 모델 2개 받음, A3·B2 `document:recognize` 200. 다운로드 시간은 재지 않음 | 미실행 | 보류 |
+| 3 | 검토 요청 정상 경로 (2절 3행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 200, 보낸 서술형 칸마다 제안 1개, 토큰(`[이름1]`) 글자 그대로 | A10(수정 뒤): 200, 제안 2개, 대상 칸 [7, 8] 모두 있음. A10-token: 대상 제안 1개에서 `[이름1]` 보존 PASS | 미실행 | 보류 |
+| 4 | L1 타임아웃 (2절 4행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `502 LLM_CALL_FAILED`, 상태·단계 그대로 | C-timeout: `502 LLM_CALL_FAILED` | 미실행 | 보류 |
+| 5 | L3 타임아웃 (2절 5행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `502 LLM_CALL_FAILED`, `review_count` 그대로 | D-timeout: `502 LLM_CALL_FAILED`. `review_count`는 응답에 없어 직접 비교 못 함(`확인 필요`) | 미실행 | 보류 |
+| 6 | Gemini 429/503 (2절 6행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | L1·L3 모두 원인 구분 없이 `502 LLM_CALL_FAILED` | C-429·C-503·D-429·D-503: 모두 `502 LLM_CALL_FAILED` | 미실행 | 보류 |
+| 7 | 최종 완료: 성공 (2절 7행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 숫자 4개 모두 0 → 200 `status=성공` | A11·B11(수정 뒤 다시 돌림): 둘 다 `200 {"draft":{"status":"성공","step":"review"}}` | 미실행 | 보류 |
+| 8 | 되돌리기 (2절 8행, 0-1절) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `status=수정`·`step=review`면 200 `step=writing`. 최종 확인 뒤(`성공`)에는 `409 REVERT_NOT_ALLOWED` | B8: `200 {"status":"수정","step":"writing","next_action":"WRITING"}`. A12(A11 성공 직후): `409 REVERT_NOT_ALLOWED` | 미실행 | 보류 |
+| 9 | 되돌린 뒤 다시 검토 (2절 9행, Draft B) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 되돌린 뒤 `review:start` 200, 다시 검토 요청 200, `review_count`는 이어서 셈 | B9: `200 step=review`. B10(수정 뒤): 200, 제안 1개, 대상 칸 [16]. `review_count`는 응답에 없어 직접 비교 못 함(`확인 필요`) | 미실행 | 보류 |
+| 10 | 개인정보 결정 전 요청 차단 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 화면: 개인정보 감지가 있고 결정하지 않았으면 `PrivacyDecisionDialog`가 뜨고 검토 요청이 서버로 나가지 않음. API: 가린 답변에 개인정보가 남아 있으면 L3를 부르지 않고 `422 PII_REMAINING` | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
+| 11 | 빈 선택 칸: 선택 칸만 빔 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 거절하지 않고 그 칸만 L3에 보내지 않음 (`REVIEW-PRIVACY-API.md` 항목 3 '빈 답변') | B7·B10: 선택 칸 "하고 싶은 말"을 빈 `masked_text`로 보냄 → 200, 제안은 필수 칸 [16] 1개뿐. 고정 L3 응답이 받은 답변마다 제안 1개를 만들므로 선택 칸은 L3에 가지 않았다 | 미실행 | 보류 |
+| 12 | 빈 선택 칸: 필수 칸이 빔 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `400 ANSWER_EMPTY`, L3 부르지 않음 (같은 행) | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
+| 13 | 빈 선택 칸: 모두 빈 선택 칸 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `200 {"suggestions": []}`, `reviewed_at` 채움, `review_count` 늘지 않음 (`REVIEW-PRIVACY-API.md` 항목 3 '모두 빈 선택 칸이면') | 스크립트에 이 경우가 없음, 미실행 (샘플의 필수 서술형 칸 "휴직 사유"가 늘 답변을 가짐) | 미실행 | 보류 |
+| 14 | 최종 완료: 조건 미충족 반려 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 숫자 4개 중 하나라도 0이 아니면 200 `status=반려`, `reject_reason=CONDITION_UNMET` (1절 ③) | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
+| 15 | 최종 완료: 검토 이력 없음 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `reviewed_at`이 없으면 `409 REVIEW_NOT_DONE` (1절 ③) | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
+
+- 요청받은 네 항목과 행: ① 개인정보 결정 전 요청 차단 = 10행 / ② 빈 선택 칸 = 11·12·13행 / ③ 되돌리기와 재검토 = 8·9행(0-1절 발견과 Draft B 경로) / ④ 최종 완료 = 7(성공)·14(반려)·15(`REVIEW_NOT_DONE`)행
+- "판정" 칸의 "보류"는 클릭 결과가 아직 없다는 뜻이다. 합격 여부는 박승목이 클릭 결과를 채운 뒤 정한다
+
 ## 3. 로컬 실행 명령
 
 Python은 `~/Desktop/stepping-stone/backend/.venv/bin/python3`(3.14)을 쓴다. `uvicorn`도 같은 가상환경(`.venv/bin/uvicorn`)에 있다. **5000번 포트는 쓰지 않는다**(Mac AirPlay 사용 중, CLAUDE.md).
@@ -117,3 +149,77 @@ npm test
 
 2026-12-07 실행 결과: `Test Files 2 passed (2)`, `Tests 10 passed (10)` — 그중 `src/pages/AnswerReviewPage.test.jsx`의 테스트 2건("한도 초과 뒤 선택 칸 답변을 모두 지우면 버튼이 다시 켜지고 검토를 마칠 수 있다", "한도 초과 뒤 답변을 고쳐도 글이 남아 있으면 버튼은 계속 꺼져 있다") 모두 통과. 나머지 8건은 `src/utils/reviewRequest.test.js`.
 - 린트: `~/Desktop/stepping-stone/backend/.venv/bin/python3 -m ruff check` / `ruff format --check`, `cd frontend && npm run lint`
+
+## 4. US-08, US-09에서 실제로 관찰할 조건 (석준영에게 전달)
+
+US-08의 인수 조건은 `backlog.md`에서 아직 비어 있다("팀이 직접 작성"). 아래는 인수 조건이 아니라, 화면을 눌러 보며 관찰할 **후보**다. US-08 인수 조건을 쓸 때 참고만 하고, 문장은 팀이 직접 쓴다.
+
+- 근거로 읽은 것(2026-12-07): `docs/api/VIRTUAL-FORM-API.md`, `docs/api/WORD-EXPLAIN-API.md`, `docs/requirements/backlog.md` US-08·US-09, `stepping-stone` `d86c00d`의 `backend/tests/test_f04_writing.py`·`test_f04_prior_info_rules.py`·`test_f05_glossary.py`·`test_f05_explanations.py`, AI-plan PR #158(t72)의 US-09 인수 조건 초안
+- 상태 코드·오류 코드는 위 테스트가 검사하는 값이다. 화면에서 어떤 문구로 보이는지는 위 근거에 없어 `확인 필요`다
+- 이 절의 내용은 화면에서 직접 눌러 보지 않았다(미실행)
+
+### US-08 가상 작성과 불일치 표시 (F-04)
+
+**관찰할 성공 조건**
+
+| 어디서 어떻게 | 관찰할 것 | 서버 응답 | 근거 |
+| --- | --- | --- | --- |
+| 사전 정보 입력 화면의 '작성 시작' 버튼 | 작성 건이 가상 작성 단계로 넘어감 | `POST .../writing:start` → `200 {"draft":{"id","status":"수정","step":"writing"}}` | `VIRTUAL-FORM-API.md` 항목 2, `test_f04_start_writing_moves_step` |
+| 가상 작성 화면을 염 | 칸마다 형식 규칙이 오고, 입력값·불일치 값은 서버에서 오지 않음. 서명 칸은 `pattern`이 `null`이고 '직접 서명' 표시만 | `GET .../form` → 200, `fields`에 `pattern`·`required`·`prior_info_key`·위치 값, `value`·`mismatch` 없음 | 항목 1, `test_f04_form_returns_fields_with_pattern_and_bbox` |
+| 가상 작성 화면의 원본 그림 | PDF 쪽이 그림으로 보이고 그 위에 입력칸이 겹침 | `GET .../document/pages/{n}` → 200 `image/png`, `Cache-Control: no-store` | 항목 3, `test_page_image_renders_pdf_page_as_png` |
+| 검토 단계에서 가상 작성 화면을 다시 염 | 검토 중에도 칸 정보를 받음 | `GET .../form` → 200 (`step=review`) | `test_f04_form_allowed_in_review` |
+| 사전 정보와 연결된 칸에 값을 넣어 봄 | 표기만 다른 값은 불일치가 아님(예: 저장 `010-0000-1234`, 입력 `01000001234`), 값이 다르면 불일치(예: `010-0000-1235`). 날짜 `1990-1-1`은 `1990.01.01`과 같음. 빈칸은 불일치가 아니라 '필수 빈칸'으로 따로 셈 | 불일치 계산은 브라우저가 함. 규칙은 `GET /api/prior-info-rules` → 200 | `VIRTUAL-FORM-API.md` 공통 규칙, `test_f04_prior_info_rules.py` `CASES` |
+| 연결된 사전 정보가 브라우저에 없는 칸 | 그 칸에서 바로 입력받고 '저장된 사전 정보가 없어요' 안내와 `/prior-info` 링크가 보임. 불일치는 판정하지 않음 | 서버 호출 없음 | `VIRTUAL-FORM-API.md` "정한 것 (2026-11-24, 화면 담당)" |
+| 입력 뒤 새로고침, 탭 닫기 | 새로고침하면 입력값이 남고, 탭을 닫거나 작성 건 취소·로그아웃 때 지워짐(`sessionStorage`) | 서버 호출 없음 | 같은 표 |
+| 입력하는 동안 브라우저 개발자 도구의 네트워크 탭 | 입력값을 서버로 보내는 요청이 없음 | 입력값을 받는 API가 없음 | `VIRTUAL-FORM-API.md` 공통 규칙 "서버가 저장하지 않는 것" |
+
+**관찰할 거절 조건**
+
+| 어떻게 만드나 | 서버 응답 | 근거 |
+| --- | --- | --- |
+| 단계가 `prior_info`·`field_check`인 작성 건의 가상 작성 화면을 엶 | `GET .../form` → `409 DRAFT_STEP_INVALID` | `test_f04_form_wrong_state_is_409` |
+| `반려`·`성공` 작성 건의 가상 작성 화면을 엶 | `GET .../form` → `409 DRAFT_NOT_EDITABLE` | 같은 테스트 |
+| 이미 `writing`이거나 `field_check`인 작성 건에서 '작성 시작' | `409 DRAFT_STEP_INVALID` (`반려`면 `409 DRAFT_NOT_EDITABLE`, 없는 작성 건이면 `404`) | `test_f04_start_writing_wrong_state_is_409`, `test_f04_start_writing_missing_is_404` |
+| 다른 사용자로 로그인해 남의 작성 건 주소를 엶 | `form`·원본 그림 모두 `403` | `test_f04_form_other_user_is_403`, `test_page_image_other_user_is_403` |
+| 로그아웃한 채로 엶 | `401 LOGIN_REQUIRED` (`form`, `prior-info-rules`) | `test_f04_form_without_login_is_401`, `test_prior_info_rules_requires_login` |
+| 없는 쪽 번호의 원본 그림 / 취소한 작성 건의 원본 그림 | `404 PAGE_NOT_FOUND` / `404 DOCUMENT_NOT_FOUND` | `test_page_image_out_of_range_is_404`, `test_page_image_canceled_draft_is_404` |
+| 형식에 맞지 않는 값을 넣음(예: 전화번호 칸) | 서버 응답 없음. 브라우저 규칙 엔진이 `pattern`으로 판정. 화면 표시 문구는 `확인 필요` | `VIRTUAL-FORM-API.md` 공통 규칙 |
+
+- 위 거절 상태(단계·상태가 다른 작성 건, 다른 사용자)를 화면에서 어떤 순서로 만들 수 있는지는 근거 문서에 없어 `확인 필요`다
+- `확인 필요`: `mvp-scope.md` 17행의 "검토완료 → 작성완료" 전이를 F-04(US-08)에 둘지는 미확정이다(`backlog.md` US-08 미확정). 지금 문서에서 `review` 다음 전이는 `REVIEW-PRIVACY-API.md` 항목 5(기능 ID F-06·F-07)에 있다
+- `확인 필요`: `VIRTUAL-FORM-API.md`의 위치 값 4개·`document.page_count`·항목 3(`[제안]`)을 받아들일지, 서버 미저장 개정 확인(원래 담당 이효상)은 같은 문서 "아직 정하지 못한 것"에 남아 있다
+
+### US-09 단어·문장 설명 (F-05)
+
+인수 조건은 PR #158(t72)에 초안이 있다. 팀 확인 전이므로 아래에서 그 초안을 근거로 쓴 것은 "초안 기준"이라고 표시한다.
+
+**관찰할 성공 조건**
+
+| 어디서 어떻게 | 관찰할 것 | 서버 응답 | 근거 |
+| --- | --- | --- | --- |
+| 가상 작성 화면에서 단어를 누름(사전에 있는 말, 예: "보호자") | 용어 사전의 기본 설명이 나오고 LLM은 부르지 않음 | `GET /api/glossary?term=보호자` → `200 {"found":true,"term":"보호자","explanation":...,"source":"glossary"}` | `WORD-EXPLAIN-API.md` 항목 1, `test_glossary_found` |
+| 앞뒤에 공백이 붙은 말 / 조사가 붙은 말("보호자의") | 공백은 지우고 찾음 / 조사가 붙으면 정확히 일치하지 않아 사전에 없다고 나옴 | `200 {"found":true,...}` / `200 {"found":false,"term":"보호자의"}` | `test_glossary_trims_spaces_only` |
+| 사전에 없는 말을 누름 | 기본 설명 없이 '이해하지 못함'만 보임 | `200 {"found":false,"term":...}` | 항목 1 "사전에 없을 때" |
+| 기본 설명 아래 '이해하지 못함' | 'AI 풀이' 표시와 함께 쉬운 풀이가 나옴. 작성 건 상태는 `수정` 그대로 | `POST .../explanations` → `200 {"selected_text","explanation","source":"ai"}` | 항목 2, `test_explanation_calls_l2_and_saves` |
+| 같은 글자로 '이해하지 못함'을 다시 누름 | 저장된 풀이가 그대로 나오고 새로 만들지 않음(횟수도 세지 않음) | 200, L2 호출 없음 | `test_explanation_reuses_saved_without_counting` |
+| 단어를 고르는 문서 본문 | 가린 글자 줄 목록이 보이고 토큰은 "가려진 정보"로 표시 | `GET .../document/text` → `200 {"lines":[...]}` (단계 `field_check`~`review`) | 항목 3, `test_document_text_lines` |
+| PR #158 초안 기준 | 검토 화면에서도 같은 설명을 쓸 수 있음(초안: "가상 작성·검토 화면") | 항목 2 전제 단계 `writing`·`review` | PR #158 초안, `WORD-EXPLAIN-API.md` 공통 규칙 |
+
+**관찰할 거절 조건**
+
+| 어떻게 만드나 | 서버 응답 | 근거 |
+| --- | --- | --- |
+| 빈 단어 / 51자 이상 단어로 기본 설명 요청 | `400 TERM_REQUIRED` / `400 TERM_TOO_LONG` (50자는 200) | `test_glossary_term_required`, `test_glossary_term_too_long` |
+| 빈 글 / 100자를 넘는 글로 '이해하지 못함' | `400 TEXT_REQUIRED` / `400 TEXT_TOO_LONG` | `test_explanation_text_required`, `test_explanation_text_too_long` |
+| 가린 문서 글자에 없는 글(예: "홍길동", "010-1234-5678", 띄어쓰기가 다른 "보호자동의") | `400 TEXT_NOT_IN_DOCUMENT`, L2 호출 없음 | `test_explanation_rejects_text_not_in_document` |
+| 문서 글자 안에 있지만 개인정보가 남은 글 | `422 PII_REMAINING`, L2 호출 없음 | `test_explanation_rejects_pii_even_if_in_document` |
+| 새 풀이 한도를 다 쓴 작성 건 | `409 EXPLANATION_LIMIT_EXCEEDED`, L2 호출 없음. 저장된 풀이는 한도와 상관없이 200 | `test_explanation_limit` |
+| L2 호출 실패 | `502 LLM_CALL_FAILED` | `test_explanation_llm_failure` |
+| 단계가 `upload`·`field_check`·`prior_info` / 상태가 `반려`·`성공`·`취소` | `409 DRAFT_STEP_INVALID` / `409 DRAFT_NOT_EDITABLE` | `test_explanation_step_invalid`, `test_explanation_not_editable` |
+| 남의 작성 건 / 없는 작성 건 / 로그아웃 | `403 FORBIDDEN_DRAFT` / `404 DRAFT_NOT_FOUND` / `401` | `test_explanation_other_user`, `test_explanation_not_found`, `test_explanation_requires_login` |
+| 가린 글자가 비어 있는 작성 건의 문서 본문 | `422 DOCUMENT_NOT_READY` | `test_document_text_not_ready` |
+
+- `TEXT_NOT_IN_DOCUMENT`·`TERM_TOO_LONG` 같은 거절을 화면에서 만들 수 있는지(화면이 문서 글자만 고르게 하면 만들 수 없을 수 있음)는 `확인 필요`다
+- `확인 필요`: L2 새 풀이 한도 20회. `WORD-EXPLAIN-API.md` 항목 2와 `test_explanation_limit`(값 20)에 있지만, 같은 문서가 Gemini 무료 한도를 `확인 필요`로 두고 조정할 수 있다고 적었다(`backlog.md` US-09 미확정)
+- `확인 필요`: 사용 언어 `vi` 전제. `WORD-EXPLAIN-API.md`는 MVP 설명 언어를 `vi` 하나로 적었고 테스트도 `vi` 사용자로 돌린다. 시연 계정의 언어가 `vi`인지는 이 절에서 확인하지 않았다
+- `확인 필요`: 사용 언어가 `vi`가 아닐 때의 동작. 근거에서 읽은 것은 `test_glossary_uses_user_language` 하나다(언어가 `ko`인 사용자는 `{"found":false}`). '이해하지 못함'(L2)이 `vi`가 아닌 언어에서 어떻게 동작해야 하는지는 PR #158 초안의 미확정 항목(사용 언어가 `vi`가 아닌 사용자의 조건을 따로 나눌지)으로 남아 있다

@@ -69,12 +69,15 @@ from app.main import app  # noqa: E402
 RESULTS = []  # (번호, 단계 이름, 통과 여부(bool|None), 비고)
 
 
-def record(number, label, method, path, resp, expect_status, expect_note, expect_code=None, note=""):
+def record(number, label, method, path, resp, expect_status, expect_note, expect_code=None, note="", check=None):
     """한 단계 출력. status_code == expect_status로 판정한다.
 
     expect_code를 주면(오류 코드가 기대값인 단계) body.detail.code == expect_code까지 같이
     봐서, 상태 코드만 맞고 오류 코드가 다른 경우(예: 409는 맞는데 DRAFT_NOT_EDITABLE이 아니라
     다른 409 코드)를 FAIL로 잡는다.
+
+    check를 주면(응답 본문의 목록 개수·대상까지 봐야 하는 단계) 상태 코드가 맞을 때 check(body)를
+    불러 (통과 여부, 이유)를 받는다. 상태 코드만 맞고 목록이 비었거나 대상이 틀린 경우를 FAIL로 잡는다.
     """
     try:
         body = resp.json()
@@ -85,6 +88,10 @@ def record(number, label, method, path, resp, expect_status, expect_note, expect
     if passed and expect_code is not None:
         actual_code = body.get("detail", {}).get("code") if isinstance(body, dict) else None
         passed = actual_code == expect_code
+    check_line = None
+    if passed and check is not None:
+        passed, reason = check(body)
+        check_line = f"  내용 확인: {'PASS' if passed else 'FAIL'} — {reason}"
     mark = "PASS" if passed else "FAIL"
     print(f"\n[{number}] {label}")
     print(f"  요청: {method} {path}")
@@ -93,9 +100,47 @@ def record(number, label, method, path, resp, expect_status, expect_note, expect
         print(f"  오류 코드: {actual_code} (기대: {expect_code})")
     print(f"  응답 핵심 필드: {json.dumps(body, ensure_ascii=False)[:500]}")
     print(f"  기대값: {expect_note}")
+    if check_line:
+        print(check_line)
     print(f"  판정: {mark}" + (f" — {note}" if note else ""))
     RESULTS.append((number, label, passed, note))
     return passed
+
+
+def suggestions_check(answers):
+    """review:request 응답의 suggestions를 먼저 확인하는 check 함수를 만든다(#165 리뷰).
+
+    기대 대상 = 보낸 답변 중 비어 있지 않은 서술형 칸의 form_field_id 집합(빈 선택 칸은 서버가
+    L3에 보내지 않는다). 고정 L3 응답은 칸마다 제안 하나를 만들므로 개수도 그 집합 크기와 같아야 한다.
+    빈 배열이거나 개수·대상이 틀리면 FAIL."""
+    expected = {a["form_field_id"] for a in answers if a["masked_text"].strip()}
+
+    def check(body):
+        suggestions = body.get("suggestions") if isinstance(body, dict) else None
+        if not isinstance(suggestions, list) or not suggestions:
+            return False, f"suggestions가 비었음 (기대 칸 {sorted(expected)})"
+        got = [s.get("form_field_id") for s in suggestions]
+        if len(got) != len(expected):
+            return False, f"제안 {len(got)}개, 기대 {len(expected)}개 (기대 칸 {sorted(expected)}, 받은 칸 {got})"
+        if set(got) != expected:
+            return False, f"대상 칸이 다름 (기대 {sorted(expected)}, 받은 {got})"
+        return True, f"제안 {len(got)}개, 대상 칸 {sorted(expected)} 모두 있음"
+
+    return check
+
+
+def list_count_check(key, expected_count):
+    """응답의 목록(body[key]) 개수가 기대값과 같은지 보는 check 함수. 빈 목록이면 FAIL."""
+
+    def check(body):
+        items = body.get(key) if isinstance(body, dict) else None
+        if not isinstance(items, list) or not items:
+            return False, f"{key}가 비었음 (기대 {expected_count}개)"
+        if len(items) != expected_count:
+            return False, f"{key} {len(items)}개, 기대 {expected_count}개"
+        return True, f"{key} {len(items)}개"
+
+    return check
 
 
 def draft_state(client, draft_id):
@@ -346,6 +391,7 @@ def main():
             "A4", "L1 분석(fields:infer, L1 고정 응답)", "POST",
             f"/api/drafts/{draft_a}/fields:infer", res, 200,
             f"입력 항목 {len(L1_FIELDS)}개 저장, errors 없음",
+            check=list_count_check("fields", len(L1_FIELDS)),
         )
         fields_a = res.json()["fields"]
         a_required = next(f for f in fields_a if f["label"] == "휴직 사유")["id"]
@@ -370,6 +416,7 @@ def main():
             "A7", "답변 작성 준비(GET form, 가상 작성 화면 칸 정보)", "GET",
             f"/api/drafts/{draft_a}/form", res, 200,
             "칸 9개 (서버는 값을 받지 않는다, no-server-storage-user-input)",
+            check=list_count_check("fields", len(L1_FIELDS)),
         )
         answers_a = [
             {
@@ -401,18 +448,26 @@ def main():
         )
 
         res = client.post(f"/api/drafts/{draft_a}/review:request", json={"answers": answers_a})
-        record(
+        a10_ok = record(
             "A10", "검토 요청(review:request, L3 고정 응답)", "POST",
             f"/api/drafts/{draft_a}/review:request", res, 200,
-            "suggestions 2개, 토큰([이름1])이 그대로 보존됨",
+            "suggestions 2개(필수·선택 칸 하나씩), 토큰([이름1])이 그대로 보존됨",
+            check=suggestions_check(answers_a),
         )
-        suggestions_a = res.json()["suggestions"]
-        kept_tokens = all(
-            "[이름1]" in (s["suggested_text"] or "")
-            for s in suggestions_a
-            if s["form_field_id"] == a_required and s["suggested_text"]
+        # 토큰 보존은 A10의 제안 개수·대상이 맞고, 토큰을 넣은 칸의 고친 문장이 실제로 있을 때만 볼 수 있다.
+        # 빈 배열이나 대상 칸이 없는 응답에서 all([])이 참이 되어 통과하던 문제를 막는다(#165 리뷰).
+        token_targets = (
+            [s for s in res.json().get("suggestions", []) if s["form_field_id"] == a_required and s["suggested_text"]]
+            if a10_ok
+            else []
         )
-        print(f"  토큰 보존 확인: {'PASS' if kept_tokens else 'FAIL'}")
+        kept_tokens = bool(token_targets) and all("[이름1]" in s["suggested_text"] for s in token_targets)
+        reason = (
+            "A10 제안 개수·대상 확인 실패로 토큰 보존을 볼 수 없음"
+            if not a10_ok
+            else ("토큰을 넣은 칸의 고친 문장이 없음" if not token_targets else f"대상 제안 {len(token_targets)}개")
+        )
+        print(f"  토큰 보존 확인: {'PASS' if kept_tokens else 'FAIL'} — {reason}")
         RESULTS.append(("A10-token", "A10 토큰 보존 확인", kept_tokens, ""))
 
         res = client.post(
@@ -466,6 +521,7 @@ def main():
         record(
             "B3", "L1 분석", "POST", f"/api/drafts/{draft_b}/fields:infer", res, 200,
             f"입력 항목 {len(L1_FIELDS)}개",
+            check=list_count_check("fields", len(L1_FIELDS)),
         )
         fields_b = res.json()["fields"]
         b_required = next(f for f in fields_b if f["label"] == "휴직 사유")["id"]
@@ -492,7 +548,8 @@ def main():
         record(
             "B7", "검토 요청(첫 번째, 되돌리기 전)", "POST",
             f"/api/drafts/{draft_b}/review:request", res, 200,
-            "suggestions 반환, review_count=1 (선택 칸은 빈 답변이라 L3에 보내지 않음)",
+            "suggestions 1개(필수 칸만), review_count=1 (선택 칸은 빈 답변이라 L3에 보내지 않음)",
+            check=suggestions_check(answers_b),
         )
 
         res = client.post(f"/api/drafts/{draft_b}:revert", json={"to": "writing"})
@@ -511,7 +568,8 @@ def main():
         res = client.post(f"/api/drafts/{draft_b}/review:request", json={"answers": answers_b})
         record(
             "B10", "되돌린 뒤 다시 검토 요청", "POST", f"/api/drafts/{draft_b}/review:request", res, 200,
-            "200, review_count가 되돌리기 전 값(1)에서 이어서 2가 됨(서버가 초기화하지 않음)",
+            "200, suggestions 1개(필수 칸만), review_count가 되돌리기 전 값(1)에서 이어서 2가 됨(서버가 초기화하지 않음)",
+            check=suggestions_check(answers_b),
         )
         row_b = draft_state(client, draft_b)
         print(f"  review_count 확인(서버 미제공 필드라 DB 직접 확인 필요 — next_action/step만 조회): {row_b}")
