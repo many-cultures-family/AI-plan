@@ -60,32 +60,33 @@
 
 ## 2-1. 시연 합격 판정용 점검표 (t84, 박승목)
 
-**화면 확인 전제 조건:** 화면이 `review:start`를 부르지 않는 0절 간극이 풀린 코드로 확인해야 아래 표의 검토 화면 관련 클릭 결과가 뜻이 있다. 2026-12-07 `stepping-stone` `origin/main`(`d86c00d`)에서 `frontend/src` 전체를 `review:start`·`review/start`·`startReview`로 다시 검색한 결과, `api/review.js:13`(주석)·`:18`(정의)·`:19`(본문)만 나오고 호출부는 0건이다 — **main에서는 아직 고쳐지지 않았다.** 고치는 변경은 `stepping-stone` PR #101(`fix/writing-review-start-kimwonu-bit`, 커밋 `799ec7e` "가상 작성 화면에서 review:start를 불러 검토 화면으로 넘어가게 함")에 있고 2026-12-07 기준 열려 있다(병합 전).
+**화면 확인 전제 조건:** 화면이 `review:start`를 부르지 않는 0절 간극이 풀린 코드로 확인해야 아래 표의 검토 화면 관련 클릭 결과가 뜻이 있다. 2026-12-07 `stepping-stone` `origin/main`(`d86c00d`)에서 `frontend/src` 전체를 `review:start`·`review/start`·`startReview`로 다시 검색한 결과, `api/review.js:13`(주석)·`:18`(정의)·`:19`(본문)만 나오고 호출부는 0건이다 — **main에서는 아직 고쳐지지 않았다.** 고치는 변경은 `stepping-stone` PR #101(`fix/writing-review-start-kimwonu-bit`, 커밋 `799ec7e` "가상 작성 화면에서 review:start를 불러 검토 화면으로 넘어가게 함")에 있고 2026-12-07 기준 열려 있다(병합 전). **갱신(2026-12-07, 두 번째 실행):** PR #101이 `stepping-stone` main에 병합됐다(`77b5698`, 두 번째 실행 기준 `d2f7c7d`에 포함). `d2f7c7d`에서 다시 검색하면 `App.jsx:150`(가상 작성 화면의 '검토하러 가기' → `startReview` 뒤 검토 화면으로 이동)이 호출부로 나온다. 화면에서 실제로 넘어가는지는 미실행
 
 - 샘플: `scripts/t59_e2e_flow.py`가 만드는 가짜 개인정보 PDF "자녀돌봄 휴직 신청서" 1쪽 (아래 표에서는 "자녀돌봄 휴직 신청서"로 줄여 쓴다)
-- 커밋: `stepping-stone` `d86c00d`(origin/main, 스크래치 worktree로 받아 `STEPPING_STONE_BACKEND`로 지정) / `AI-plan` `dded9bc`(t84 브랜치, A10 판정 수정 커밋 — 이 스크립트로 돌림)
+- 커밋: 첫 실행 `stepping-stone` `d86c00d` / `AI-plan` `dded9bc`(A10 판정 수정). **두 번째 실행(표의 API 결과)** `stepping-stone` `d2f7c7d`(그 시점 origin/main, 스크래치 worktree로 받아 `STEPPING_STONE_BACKEND`로 지정) / `AI-plan` `f432217`(t84 브랜치, 새 경우 5개 추가 커밋 — 이 스크립트로 돌림)
 - 실행: 2026-12-07, 박승목 Mac, Python `stepping-stone/backend/.venv/bin/python3`(3.14.7). Gemini(L1·L3)는 스크립트의 고정 응답, EasyOCR은 실제 실행. 실행 전 `~/.EasyOCR`가 없어 첫 인식에서 모델(`craft_mlt_25k.pth`, `korean_g2.pth`)을 받았다
 - 자동 결과: **총 30건, PASS 30건, FAIL 0건, 종료 코드 0.** 이효상 기록(3절 "30건 모두 PASS")과 번호별 판정이 같다(다른 번호 없음). 이효상 실행의 `stepping-stone` 커밋은 문서에 적혀 있지 않아 같은 코드였는지는 `확인 필요`
+- 두 번째 실행(2026-12-07): **총 35건, PASS 35건, FAIL 0건, 종료 코드 0.** 앞의 30건은 첫 실행과 판정·응답 본문(칸 id 제외)이 같다. 새로 더한 5건(E1~E3, F1~F2)은 상태 코드와 `detail.code`가 모두 맞아야 PASS이고, "L3를 부르지 않음"은 고정 L3 응답이 불린 횟수(요청 전후 같음)로 확인했다. 새 5건의 기대값만 일부러 틀리게 바꾼 임시 래퍼로 돌리면 5건 모두 FAIL(30건 PASS·5건 FAIL), 종료 코드 1
 - A10 판정 수정(#165 리뷰): 수정 전 스크립트는 고정 L3 응답을 빈 `suggestions`로 바꿔도 30건 PASS·종료 코드 0이었다. 수정 뒤 같은 조건에서 A10·A10-token·B7·B10이 FAIL(26건 PASS·4건 FAIL), 종료 코드 1. 3·7·9행의 API 결과는 수정 뒤 다시 돌린 결과다
 - "직접 클릭 결과"는 박승목이 자기 Mac에서 채운다. AI가 채우지 않는다. "판정"은 클릭 결과까지 채운 뒤 정한다
 
 | # | 항목 | 샘플명 | 커밋 | 기대값 | API 자동 결과 (실제) | 직접 클릭 결과 (실제) | 판정 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `review:start` 간극 (2절 1행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `review:start` 없이 검토 요청하면 `409 DRAFT_STEP_INVALID`. 화면은 "답변 검토하기" 버튼이 안 뜨거나 주소로 들어가면 같은 409 문구 | A8: `409 {"detail":{"code":"DRAFT_STEP_INVALID"}}` | 미실행 | 보류 |
-| 2 | EasyOCR 첫 실행 모델 다운로드 (2절 2행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `~/.EasyOCR`가 비어 있으면 첫 인식에서 모델을 받고 인식이 끝남 | 실행 전 `~/.EasyOCR` 없음 → 첫 실행에서 모델 2개 받음, A3·B2 `document:recognize` 200. 다운로드 시간은 재지 않음 | 미실행 | 보류 |
-| 3 | 검토 요청 정상 경로 (2절 3행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 200, 보낸 서술형 칸마다 제안 1개, 토큰(`[이름1]`) 글자 그대로 | A10(수정 뒤): 200, 제안 2개, 대상 칸 [7, 8] 모두 있음. A10-token: 대상 제안 1개에서 `[이름1]` 보존 PASS | 미실행 | 보류 |
-| 4 | L1 타임아웃 (2절 4행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `502 LLM_CALL_FAILED`, 상태·단계 그대로 | C-timeout: `502 LLM_CALL_FAILED` | 미실행 | 보류 |
-| 5 | L3 타임아웃 (2절 5행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `502 LLM_CALL_FAILED`, `review_count` 그대로 | D-timeout: `502 LLM_CALL_FAILED`. `review_count`는 응답에 없어 직접 비교 못 함(`확인 필요`) | 미실행 | 보류 |
-| 6 | Gemini 429/503 (2절 6행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | L1·L3 모두 원인 구분 없이 `502 LLM_CALL_FAILED` | C-429·C-503·D-429·D-503: 모두 `502 LLM_CALL_FAILED` | 미실행 | 보류 |
-| 7 | 최종 완료: 성공 (2절 7행) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 숫자 4개 모두 0 → 200 `status=성공` | A11·B11(수정 뒤 다시 돌림): 둘 다 `200 {"draft":{"status":"성공","step":"review"}}` | 미실행 | 보류 |
-| 8 | 되돌리기 (2절 8행, 0-1절) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `status=수정`·`step=review`면 200 `step=writing`. 최종 확인 뒤(`성공`)에는 `409 REVERT_NOT_ALLOWED` | B8: `200 {"status":"수정","step":"writing","next_action":"WRITING"}`. A12(A11 성공 직후): `409 REVERT_NOT_ALLOWED` | 미실행 | 보류 |
-| 9 | 되돌린 뒤 다시 검토 (2절 9행, Draft B) | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 되돌린 뒤 `review:start` 200, 다시 검토 요청 200, `review_count`는 이어서 셈 | B9: `200 step=review`. B10(수정 뒤): 200, 제안 1개, 대상 칸 [16]. `review_count`는 응답에 없어 직접 비교 못 함(`확인 필요`) | 미실행 | 보류 |
-| 10 | 개인정보 결정 전 요청 차단 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 화면: 개인정보 감지가 있고 결정하지 않았으면 `PrivacyDecisionDialog`가 뜨고 검토 요청이 서버로 나가지 않음. API: 가린 답변에 개인정보가 남아 있으면 L3를 부르지 않고 `422 PII_REMAINING` | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
-| 11 | 빈 선택 칸: 선택 칸만 빔 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 거절하지 않고 그 칸만 L3에 보내지 않음 (`REVIEW-PRIVACY-API.md` 항목 3 '빈 답변') | B7·B10: 선택 칸 "하고 싶은 말"을 빈 `masked_text`로 보냄 → 200, 제안은 필수 칸 [16] 1개뿐. 고정 L3 응답이 받은 답변마다 제안 1개를 만들므로 선택 칸은 L3에 가지 않았다 | 미실행 | 보류 |
-| 12 | 빈 선택 칸: 필수 칸이 빔 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `400 ANSWER_EMPTY`, L3 부르지 않음 (같은 행) | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
-| 13 | 빈 선택 칸: 모두 빈 선택 칸 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `200 {"suggestions": []}`, `reviewed_at` 채움, `review_count` 늘지 않음 (`REVIEW-PRIVACY-API.md` 항목 3 '모두 빈 선택 칸이면') | 스크립트에 이 경우가 없음, 미실행 (샘플의 필수 서술형 칸 "휴직 사유"가 늘 답변을 가짐) | 미실행 | 보류 |
-| 14 | 최종 완료: 조건 미충족 반려 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | 숫자 4개 중 하나라도 0이 아니면 200 `status=반려`, `reject_reason=CONDITION_UNMET` (1절 ③) | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
-| 15 | 최종 완료: 검토 이력 없음 | 자녀돌봄 휴직 신청서 | SS `d86c00d` / AP `dded9bc` | `reviewed_at`이 없으면 `409 REVIEW_NOT_DONE` (1절 ③) | 스크립트에 이 경우가 없음, 미실행 | 미실행 | 보류 |
+| 1 | `review:start` 간극 (2절 1행) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `review:start` 없이 검토 요청하면 `409 DRAFT_STEP_INVALID`. 화면은 "답변 검토하기" 버튼이 안 뜨거나 주소로 들어가면 같은 409 문구 | A8: `409 {"detail":{"code":"DRAFT_STEP_INVALID"}}` | 미실행 | 보류 |
+| 2 | EasyOCR 첫 실행 모델 다운로드 (2절 2행) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `~/.EasyOCR`가 비어 있으면 첫 인식에서 모델을 받고 인식이 끝남 | 실행 전 `~/.EasyOCR` 없음 → 첫 실행에서 모델 2개 받음, A3·B2 `document:recognize` 200. 다운로드 시간은 재지 않음 | 미실행 | 보류 |
+| 3 | 검토 요청 정상 경로 (2절 3행) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | 200, 보낸 서술형 칸마다 제안 1개, 토큰(`[이름1]`) 글자 그대로 | A10(수정 뒤): 200, 제안 2개, 대상 칸 [7, 8] 모두 있음. A10-token: 대상 제안 1개에서 `[이름1]` 보존 PASS | 미실행 | 보류 |
+| 4 | L1 타임아웃 (2절 4행) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `502 LLM_CALL_FAILED`, 상태·단계 그대로 | C-timeout: `502 LLM_CALL_FAILED` | 미실행 | 보류 |
+| 5 | L3 타임아웃 (2절 5행) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `502 LLM_CALL_FAILED`, `review_count` 그대로 | D-timeout: `502 LLM_CALL_FAILED`. `review_count`는 응답에 없어 직접 비교 못 함(`확인 필요`) | 미실행 | 보류 |
+| 6 | Gemini 429/503 (2절 6행) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | L1·L3 모두 원인 구분 없이 `502 LLM_CALL_FAILED` | C-429·C-503·D-429·D-503: 모두 `502 LLM_CALL_FAILED` | 미실행 | 보류 |
+| 7 | 최종 완료: 성공 (2절 7행) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | 숫자 4개 모두 0 → 200 `status=성공` | A11·B11(수정 뒤 다시 돌림): 둘 다 `200 {"draft":{"status":"성공","step":"review"}}` | 미실행 | 보류 |
+| 8 | 되돌리기 (2절 8행, 0-1절) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `status=수정`·`step=review`면 200 `step=writing`. 최종 확인 뒤(`성공`)에는 `409 REVERT_NOT_ALLOWED` | B8: `200 {"status":"수정","step":"writing","next_action":"WRITING"}`. A12(A11 성공 직후): `409 REVERT_NOT_ALLOWED` | 미실행 | 보류 |
+| 9 | 되돌린 뒤 다시 검토 (2절 9행, Draft B) | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | 되돌린 뒤 `review:start` 200, 다시 검토 요청 200, `review_count`는 이어서 셈 | B9: `200 step=review`. B10(수정 뒤): 200, 제안 1개, 대상 칸 [16]. `review_count`는 응답에 없어 직접 비교 못 함(`확인 필요`) | 미실행 | 보류 |
+| 10 | 개인정보 결정 전 요청 차단 | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | 화면: 개인정보 감지가 있고 결정하지 않았으면 `PrivacyDecisionDialog`가 뜨고 검토 요청이 서버로 나가지 않음. API: 가린 답변에 개인정보가 남아 있으면 L3를 부르지 않고 `422 PII_REMAINING` | E3: 필수 칸에 `제 연락처는 010-1234-5678입니다.`를 토큰 없이 보냄 → `422 {"detail":{"code":"PII_REMAINING","field_ids":[34]}}`(34 = 그 필수 칸), L3 호출 0번 | 미실행 | 보류 |
+| 11 | 빈 선택 칸: 선택 칸만 빔 | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | 거절하지 않고 그 칸만 L3에 보내지 않음 (`REVIEW-PRIVACY-API.md` 항목 3 '빈 답변') | B7·B10: 선택 칸 "하고 싶은 말"을 빈 `masked_text`로 보냄 → 200, 제안은 필수 칸 [16] 1개뿐. 고정 L3 응답이 받은 답변마다 제안 1개를 만들므로 선택 칸은 L3에 가지 않았다 | 미실행 | 보류 |
+| 12 | 빈 선택 칸: 필수 칸이 빔 | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `400 ANSWER_EMPTY`, L3 부르지 않음 (같은 행) | E2: 필수 칸 `"   "`(공백뿐)·선택 칸 빈 값 → `400 {"detail":{"code":"ANSWER_EMPTY"}}`, L3 호출 0번 | 미실행 | 보류 |
+| 13 | 빈 선택 칸: 모두 빈 선택 칸 | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `200 {"suggestions": []}`, `reviewed_at` 채움, `review_count` 늘지 않음 (`REVIEW-PRIVACY-API.md` 항목 3 '모두 빈 선택 칸이면') | F1: 샘플은 같고, 고정 L1 응답에서 "휴직 사유"를 선택 칸(`required=False`)으로 바꾼 작성 건(Draft F, 서술형 칸 2개 모두 선택 칸)에 두 칸 모두 빈 값 → `200 {"suggestions": []}`, L3 호출 0번, `review_count` 0 → 0(임시 DB 직접 확인), `reviewed_at` 채워짐 | 미실행 | 보류 |
+| 14 | 최종 완료: 조건 미충족 반려 | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | 숫자 4개 중 하나라도 0이 아니면 200 `status=반려`, `reject_reason=CONDITION_UNMET` (1절 ③) | F2: F1로 검토를 마친 Draft F에 `undecided_suggestions=1`(나머지 0)로 `:complete` → `200 {"draft":{"status":"반려","step":"review","reject_reason":"CONDITION_UNMET"}}`, 다시 조회해도 반려/review | 미실행 | 보류 |
+| 15 | 최종 완료: 검토 이력 없음 | 자녀돌봄 휴직 신청서 | SS `d2f7c7d` / AP `f432217` | `reviewed_at`이 없으면 `409 REVIEW_NOT_DONE` (1절 ③) | E1: `review:start` 직후(검토 요청 전) 숫자 4개 0으로 `:complete` → `409 {"detail":{"code":"REVIEW_NOT_DONE"}}`, 다시 조회해도 수정/review 그대로 | 미실행 | 보류 |
 
 - 요청받은 네 항목과 행: ① 개인정보 결정 전 요청 차단 = 10행 / ② 빈 선택 칸 = 11·12·13행 / ③ 되돌리기와 재검토 = 8·9행(0-1절 발견과 Draft B 경로) / ④ 최종 완료 = 7(성공)·14(반려)·15(`REVIEW_NOT_DONE`)행
 - "판정" 칸의 "보류"는 클릭 결과가 아직 없다는 뜻이다. 합격 여부는 박승목이 클릭 결과를 채운 뒤 정한다
