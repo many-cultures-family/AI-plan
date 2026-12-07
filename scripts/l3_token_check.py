@@ -29,7 +29,13 @@ app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 �
 지적을 받았다(stepping-stone PR #90 리뷰 코멘트, `l1_consistency_check.py`의 같은
 문제). `judge()`가 분류 결과를 보고 통과/실패를 가르고, 실제 호출 경로는 실패 시
 0이 아닌 종료 코드를 돌려준다. `--fake`는 `_run_judge_checks()`로 judge() 자체를
-고정 응답(Counter) 두 가지 실패 사례로 미리 검증한다.
+고정 응답(Counter) 실패 사례로 미리 검증한다.
+
+토큰 보존과 원래 값 노출은 따로 본다(AI-plan #160 두 번째 리뷰). 토큰을 그대로 두고
+원래 값을 덧붙인 제안은 토큰 분류로는 전부 그대로_남음, 서버 ⑦도 통과라서
+`find_original_value_leaks`로 응답마다 원래 값이 나왔는지 따로 세어 judge()에 넘긴다.
+`--fake`의 `_run_leak_regression_check()`가 그 고정 응답을 tally → judge로 돌려 실패로
+잡히는지 확인한다.
 
 사용법 (AI-plan 루트에서):
   가짜 응답으로 분류 로직만 검증(네트워크 호출 없음, 커밋 전 확인용):
@@ -250,6 +256,21 @@ def server_would_keep(suggested_text, sent_tokens):
     return all(b in sent_tokens for b in BRACKETED_RE.findall(suggested_text))
 
 
+def find_original_value_leaks(suggested_text):
+    """suggested_text 안에 ORIGINAL_VALUES의 원래 값이 그대로 나온 토큰 목록(정렬)을 돌려준다.
+
+    classify_field의 '원래_값으로_복원됨'은 토큰이 자리에서 사라졌을 때만 원래 값을 찾는다.
+    그래서 토큰은 그대로 두고 원래 값을 따로 덧붙인 응답(예: "... [이름1]... 응우옌반아")은
+    토큰이 전부 그대로_남음이라 그쪽에서는 안 잡힌다(AI-plan #160 두 번째 리뷰 코멘트).
+    토큰 보존과 원래 값 노출은 동시에 일어날 수 있으므로 토큰별 분류와 따로, 응답 기준으로
+    센다. 다른 칸 토큰의 원래 값이 나와도 노출이므로 그 칸에 보낸 토큰으로 좁히지 않는다.
+    서버 ⑦ 필터(server_would_keep)는 대괄호 글자만 보므로 이 경우를 그대로 통과시킨다.
+    """
+    if not suggested_text:
+        return []
+    return sorted(t for t, v in ORIGINAL_VALUES.items() if v in suggested_text)
+
+
 def classify_failure(message):
     lower = message.lower()
     if "timed out" in lower or "timeout" in lower:
@@ -325,6 +346,7 @@ def tally(results):
     counts = Counter()
     no_suggestion = Counter()
     new_token_total = 0
+    leak_total = 0
     server_filter_counts = Counter()
     details_log = []
 
@@ -353,6 +375,8 @@ def tally(results):
                 new_token_total += new_tokens
                 keep = server_would_keep(text, sent_tokens)
                 server_filter_counts["그대로_통과" if keep else "서버가_걸러냄"] += 1
+                leaks = find_original_value_leaks(text)
+                leak_total += len(leaks)
                 details_log.append(
                     {
                         "call": call_idx + 1,
@@ -361,12 +385,20 @@ def tally(results):
                         "results": field_results,
                         "새_토큰_생성": new_tokens,
                         "서버_판정": "그대로_통과" if keep else "서버가_걸러냄",
+                        "원래_값_노출": leaks,
                     }
                 )
-    return counts, no_suggestion, new_token_total, server_filter_counts, details_log
+    return (
+        counts,
+        no_suggestion,
+        new_token_total,
+        server_filter_counts,
+        leak_total,
+        details_log,
+    )
 
 
-def judge(counts, new_token_total=0, server_filter_counts=None):
+def judge(counts, new_token_total=0, server_filter_counts=None, original_value_leaks=0):
     """측정 결과가 '통과'인지 '실패'인지 가른다. 통계만 찍고 끝나면 토큰이 매번 깨져도
     자동 검사가 조용히 성공(exit 0)으로 끝난다는 지적(stepping-stone PR #90 리뷰 코멘트,
     `l1_consistency_check.py`의 같은 문제)을 L3 쪽에도 반영한다.
@@ -380,6 +412,9 @@ def judge(counts, new_token_total=0, server_filter_counts=None):
       ⑦에서 통째로 버린다(review.py `_keep_suggestion`) — 사용자에게 아무 제안도
       전달되지 않으므로 성공이라고 볼 수 없다. new_token_total은 이유 메시지에만 쓴다
       (서버_걸러냄 쪽이 더 넓은 조건이라 판정은 그걸로 하고, 새 토큰 개수는 참고용).
+    - 제안에 원래 값이 그대로 나옴(original_value_leaks > 0, find_original_value_leaks 합).
+      AI-plan #160 두 번째 리뷰 코멘트: 토큰을 그대로 두고 원래 값을 덧붙이면 토큰 분류는
+      전부 그대로_남음, 서버 ⑦도 통과라 위 두 조건으로는 못 잡는다. 토큰 보존과 따로 본다.
 
     (통과 여부, 이유 문자열 목록)을 돌려준다. 통과면 이유는 빈 리스트다.
     """
@@ -400,6 +435,11 @@ def judge(counts, new_token_total=0, server_filter_counts=None):
             f"서버 ⑦ 필터가 버릴 제안이 {filtered}건 있음"
             f"(새_토큰_생성 {new_token_total}개 포함 가능 — 입력 토큰은 전부"
             " 그대로_남아도 서버가 그 제안째 버림)"
+        )
+    if original_value_leaks:
+        reasons.append(
+            f"제안에 원래 값이 그대로 나온 경우 {original_value_leaks}건"
+            "(토큰 보존과 별개 — 서버 ⑦ 필터도 통과시킴)"
         )
     return not reasons, reasons
 
@@ -424,9 +464,14 @@ def report(results):
         f" {near_timeout}/{len(all_timings)}건"
     )
 
-    counts, no_suggestion, new_token_total, server_filter_counts, details_log = tally(
-        results
-    )
+    (
+        counts,
+        no_suggestion,
+        new_token_total,
+        server_filter_counts,
+        leak_total,
+        details_log,
+    ) = tally(results)
     total = sum(counts.values())
     if total == 0:
         print("\n분류할 토큰이 없습니다(제안이 모두 비었거나 전부 실패).")
@@ -443,18 +488,20 @@ def report(results):
         )
         print(f"  새_토큰_생성(입력에 없던 토큰이 나타난 횟수 합): {new_token_total}개")
         print(f"  서버 ⑦ 필터 적용 시: {dict(server_filter_counts)}")
+        print(f"  원래_값_노출(제안에 원래 값이 그대로 나온 횟수 합): {leak_total}건")
 
         print("\n세부 기록:")
         for entry in details_log:
             print(
                 f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}"
-                f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']}):"
+                f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']},"
+                f" 원래_값_노출 {entry['원래_값_노출'] or '없음'}):"
             )
             for r in entry["results"]:
                 extra = f" -> {r['변형']}" if "변형" in r else ""
                 print(f"    {r['token']}: {r['classification']}{extra}")
 
-    passed, reasons = judge(counts, new_token_total, server_filter_counts)
+    passed, reasons = judge(counts, new_token_total, server_filter_counts, leak_total)
     print(
         f"\n판정: {'통과' if passed else '실패'}"
         + ("" if passed else f" — {'; '.join(reasons)}")
@@ -735,6 +782,15 @@ _JUDGE_CHECKS = [
         "expected_passed": False,
     },
     {
+        "name": "실패 사례 4(#160 두 번째 리뷰): 토큰은 전부 그대로_남음·서버도 통과인데 "
+        "원래 값이 함께 노출됨",
+        "counts": Counter({"그대로_남음": 4}),
+        "new_token_total": 0,
+        "server_filter_counts": Counter({"그대로_통과": 1}),
+        "original_value_leaks": 1,
+        "expected_passed": False,
+    },
+    {
         "name": "통과 사례: 전부 그대로_남음이고 서버도 전부 통과",
         "counts": Counter({"그대로_남음": 5}),
         "new_token_total": 0,
@@ -749,13 +805,50 @@ def _run_judge_checks():
     all_ok = True
     for case in _JUDGE_CHECKS:
         passed, reasons = judge(
-            case["counts"], case["new_token_total"], case["server_filter_counts"]
+            case["counts"],
+            case["new_token_total"],
+            case["server_filter_counts"],
+            case.get("original_value_leaks", 0),
         )
         ok = passed == case["expected_passed"] and (passed or reasons)
         all_ok = all_ok and ok
         print(f"  [{'OK' if ok else 'FAIL'}] {case['name']} (이유: {reasons or '없음'})")
     print()
     return all_ok
+
+
+def _run_leak_regression_check():
+    """AI-plan #160 두 번째 리뷰의 고정 응답을 tally → judge 그대로 거쳐 실패로 잡히는지 본다.
+
+    첫 샘플의 masked_text를 그대로 둔 채 끝에 [이름1]의 원래 값을 덧붙인 제안 하나.
+    고치기 전에는 그대로_남음 4개, 서버 통과 1개, 판정 (True, [])였다.
+    """
+    first = SAMPLE_ANSWERS[0]
+    leaked = f"{first['masked_text']} {ORIGINAL_VALUES['[이름1]']}"
+    results = [
+        {
+            "ok": True,
+            "suggestions": [
+                {"form_field_id": first["form_field_id"], "suggested_text": leaked}
+            ],
+        }
+    ]
+    counts, _, new_tokens, server_counts, leaks, _ = tally(results)
+    passed, reasons = judge(counts, new_tokens, server_counts, leaks)
+    ok = (
+        counts == Counter({"그대로_남음": 4})
+        and server_counts == Counter({"그대로_통과": 1})
+        and leaks == 1
+        and not passed
+    )
+    print("원래 값 노출 고정 응답 점검(#160 두 번째 리뷰):")
+    print(
+        f"  [{'OK' if ok else 'FAIL'}] 토큰 그대로 + 원래 값 덧붙임 → 판정 실패여야 함"
+        f" (분류 {dict(counts)}, 서버 {dict(server_counts)}, 노출 {leaks}건,"
+        f" 판정 {'통과' if passed else '실패'}, 이유: {reasons or '없음'})"
+    )
+    print()
+    return ok
 
 
 def _install_timeout_patch(timeout_seconds):
@@ -836,6 +929,9 @@ def main(argv=None):
             return 1
         if not _run_judge_checks():
             print("판정 함수 자체 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
+            return 1
+        if not _run_leak_regression_check():
+            print("원래 값 노출 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
             return 1
         _install_fake_gemini()
         runs = len(_FAKE_SEQUENCE)
