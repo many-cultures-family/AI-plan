@@ -115,6 +115,7 @@
 | 2026-11-30 | 박승목 | `DATA-MODEL.md` 55행 (t45, PR #148) | `form_field.prior_info_key` 설명이 삭제된 `prior_info` 테이블(`prior_info.info_key`)을 아직 가리킨다고 지적 | 55행에 `prior_info.info_key`가 남아 있었음 | 채택 | 서버 미저장 결정(2026-11-17)으로 그 테이블이 없으므로 "브라우저에만 있는 사전 정보의 종류"로 고침 |
 | 2026-12-03 | 박승목 | `REVIEW-PRIVACY-API.md` 71·91행 (t61, PR #162) | ⑤ 다시 검사가 OCR 마스킹과 같은 규칙 한 벌(`masking.py` `detect_pii`)을 쓴다고 문서에 적혀 있음 | 서버 코드(`review.py` `_has_pii`)는 `privacy.py` `_PATTERNS`의 값 모양 규칙만 쓰고 `detect_pii`의 라벨 규칙은 쓰지 않음 | 채택 | 문서를 실제 코드에 맞춤 |
 | 2026-12-03 | 박승목 | R7과 US-05 인수 조건 문구 (t61, PR #162 본문) | R7 문구 후보 2개와 US-05 인수 조건 후보를 제안 | 서버는 '유지'를 골라도 원문 대신 토큰을 보냄(`l3-masking.md` 60~68행). R7과 US-05 문구에는 아직 반영되지 않음 | 보류 | 팀이 정할 일이라 PR #162 본문에 제안만 남김 |
+| 2026-12-03 | 김원우 | US-09(F-05) 인수 조건 (`backlog.md`, t72) | (Claude 초안) 정상 2·실패·거절 2·권한·LLM 확인 전 상태 불변·LLM에 보내지 않을 정보 7개 조건과 요약표 US-09 행 | 조건 속 값(100자, 20회, 단계 `writing`·`review`, L2 입력)을 `WORD-EXPLAIN-API.md` 항목 1~3, `03` R5·R8·3-4 L2, `stepping-stone` `backend/app/explanations.py`·`glossary.py`·`llm.py` `explain_text`, `test_f05_explanations.py`·`test_f05_glossary.py`와 대조함. PR #158 리뷰 반영: 정상 조건 2개에 '사용 언어가 `vi`인 사용자' 전제를 넣고, 다른 언어 조건은 미확정으로 남김 | 보류 | CLAUDE.md "Claude에게 맡기지 않는 것" 2번(인수 조건은 팀이 직접 씀)의 예외로 김원우가 요청함. 팀이 PR에서 고치거나 승인해야 확정 |
 
 ## 9주차 - t59 (review e2e 점검)
 
