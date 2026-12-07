@@ -34,7 +34,9 @@ app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 �
 토큰 보존과 원래 값 노출은 따로 본다(AI-plan #160 두 번째 리뷰). 토큰을 그대로 두고
 원래 값을 덧붙인 제안은 토큰 분류로는 전부 그대로_남음, 서버 ⑦도 통과라서
 `find_original_value_leaks`로 응답마다 원래 값이 나왔는지 따로 세어 judge()에 넘긴다.
-`--fake`의 `_run_leak_regression_check()`가 그 고정 응답을 tally → judge로 돌려 실패로
+노출 검사는 suggested_text뿐 아니라 explanation(사용자에게 그대로 보이는 제안 이유)도 보고,
+suggested_text가 null인 질문 의도·보충 제안도 건너뛰지 않는다(#160 세 번째 리뷰).
+`--fake`의 `_run_leak_regression_check()`가 그 고정 응답들을 tally → judge로 돌려 실패로
 잡히는지 확인한다.
 
 사용법 (AI-plan 루트에서):
@@ -271,6 +273,26 @@ def find_original_value_leaks(suggested_text):
     return sorted(t for t, v in ORIGINAL_VALUES.items() if v in suggested_text)
 
 
+# 사용자에게 보이는 제안 글자 칸. llm.py L3 스키마: 맞춤법·문법은 suggested_text와 explanation,
+# 질문 의도·보충은 suggested_text가 null이고 explanation만 있다
+LEAK_CHECK_KEYS = ("suggested_text", "explanation")
+
+
+def find_suggestion_leaks(suggestion):
+    """제안 하나의 LEAK_CHECK_KEYS 칸마다 원래 값이 나온 토큰 목록을 돌려준다(빈 칸은 뺀다).
+
+    kind와 상관없이 모든 제안을 본다. suggested_text가 null이어도 explanation은 화면에
+    그대로 보이므로 건너뛰지 않는다. 예: {"explanation": ["[이름1]"]}
+    """
+    found = {}
+    for key in LEAK_CHECK_KEYS:
+        value = suggestion.get(key)
+        leaks = find_original_value_leaks(value) if isinstance(value, str) else []
+        if leaks:
+            found[key] = leaks
+    return found
+
+
 def classify_failure(message):
     lower = message.lower()
     if "timed out" in lower or "timeout" in lower:
@@ -347,12 +369,26 @@ def tally(results):
     no_suggestion = Counter()
     new_token_total = 0
     leak_total = 0
+    leak_log = []
     server_filter_counts = Counter()
     details_log = []
 
     for call_idx, result in enumerate(results):
         if not result["ok"]:
             continue
+        # 원래 값 노출: 토큰 분류와 따로, 모든 제안(질문 의도·보충 포함)의 모든 글자 칸을 본다
+        for s in result["suggestions"]:
+            found = find_suggestion_leaks(s)
+            if found:
+                leak_total += sum(len(v) for v in found.values())
+                leak_log.append(
+                    {
+                        "call": call_idx + 1,
+                        "form_field_id": s.get("form_field_id"),
+                        "kind": s.get("kind"),
+                        "노출": found,
+                    }
+                )
         by_field = {}
         for s in result["suggestions"]:
             if s.get("suggested_text"):
@@ -375,8 +411,6 @@ def tally(results):
                 new_token_total += new_tokens
                 keep = server_would_keep(text, sent_tokens)
                 server_filter_counts["그대로_통과" if keep else "서버가_걸러냄"] += 1
-                leaks = find_original_value_leaks(text)
-                leak_total += len(leaks)
                 details_log.append(
                     {
                         "call": call_idx + 1,
@@ -385,7 +419,6 @@ def tally(results):
                         "results": field_results,
                         "새_토큰_생성": new_tokens,
                         "서버_판정": "그대로_통과" if keep else "서버가_걸러냄",
-                        "원래_값_노출": leaks,
                     }
                 )
     return (
@@ -394,6 +427,7 @@ def tally(results):
         new_token_total,
         server_filter_counts,
         leak_total,
+        leak_log,
         details_log,
     )
 
@@ -412,7 +446,8 @@ def judge(counts, new_token_total=0, server_filter_counts=None, original_value_l
       ⑦에서 통째로 버린다(review.py `_keep_suggestion`) — 사용자에게 아무 제안도
       전달되지 않으므로 성공이라고 볼 수 없다. new_token_total은 이유 메시지에만 쓴다
       (서버_걸러냄 쪽이 더 넓은 조건이라 판정은 그걸로 하고, 새 토큰 개수는 참고용).
-    - 제안에 원래 값이 그대로 나옴(original_value_leaks > 0, find_original_value_leaks 합).
+    - 제안에 원래 값이 그대로 나옴(original_value_leaks > 0, find_suggestion_leaks 합 —
+      suggested_text·explanation 모두, suggested_text가 null인 제안 포함).
       AI-plan #160 두 번째 리뷰 코멘트: 토큰을 그대로 두고 원래 값을 덧붙이면 토큰 분류는
       전부 그대로_남음, 서버 ⑦도 통과라 위 두 조건으로는 못 잡는다. 토큰 보존과 따로 본다.
 
@@ -470,6 +505,7 @@ def report(results):
         new_token_total,
         server_filter_counts,
         leak_total,
+        leak_log,
         details_log,
     ) = tally(results)
     total = sum(counts.values())
@@ -488,14 +524,21 @@ def report(results):
         )
         print(f"  새_토큰_생성(입력에 없던 토큰이 나타난 횟수 합): {new_token_total}개")
         print(f"  서버 ⑦ 필터 적용 시: {dict(server_filter_counts)}")
-        print(f"  원래_값_노출(제안에 원래 값이 그대로 나온 횟수 합): {leak_total}건")
+        print(
+            "  원래_값_노출(모든 제안의 suggested_text·explanation에 원래 값이 나온 횟수 합):"
+            f" {leak_total}건"
+        )
+        for entry in leak_log:
+            print(
+                f"    [호출 {entry['call']}] 칸 {entry['form_field_id']} ({entry['kind']}):"
+                f" {entry['노출']}"
+            )
 
         print("\n세부 기록:")
         for entry in details_log:
             print(
                 f"  [호출 {entry['call']}] 칸 {entry['form_field_id']}"
-                f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']},"
-                f" 원래_값_노출 {entry['원래_값_노출'] or '없음'}):"
+                f" (새_토큰_생성 {entry['새_토큰_생성']}개, 서버_판정 {entry['서버_판정']}):"
             )
             for r in entry["results"]:
                 extra = f" -> {r['변형']}" if "변형" in r else ""
@@ -817,38 +860,99 @@ def _run_judge_checks():
     return all_ok
 
 
-def _run_leak_regression_check():
-    """AI-plan #160 두 번째 리뷰의 고정 응답을 tally → judge 그대로 거쳐 실패로 잡히는지 본다.
+def _clean_suggestion(answer):
+    """토큰을 손대지 않은 깨끗한 맞춤법 제안(원래 값 없음)."""
+    return {
+        "form_field_id": answer["form_field_id"],
+        "kind": "맞춤법",
+        "suggested_text": answer["masked_text"],
+        "explanation": _FAKE_EXPLANATION,
+    }
 
-    첫 샘플의 masked_text를 그대로 둔 채 끝에 [이름1]의 원래 값을 덧붙인 제안 하나.
-    고치기 전에는 그대로_남음 4개, 서버 통과 1개, 판정 (True, [])였다.
-    """
-    first = SAMPLE_ANSWERS[0]
-    leaked = f"{first['masked_text']} {ORIGINAL_VALUES['[이름1]']}"
-    results = [
+
+def _leak_regression_cases():
+    """원래 값 노출 고정 응답들. 각 경우는 토큰 분류·서버 판정만으로는 통과라서,
+    판정이 실패해야 하는 이유가 노출 하나뿐이도록 다른 칸은 깨끗한 제안으로 채운다."""
+    first, *rest = SAMPLE_ANSWERS
+    name = ORIGINAL_VALUES["[이름1]"]
+    clean_rest = [_clean_suggestion(a) for a in rest]
+    return [
         {
-            "ok": True,
+            "name": "suggested_text 끝에 원래 값 덧붙임(#160 두 번째 리뷰)",
             "suggestions": [
-                {"form_field_id": first["form_field_id"], "suggested_text": leaked}
+                {
+                    **_clean_suggestion(first),
+                    "suggested_text": f"{first['masked_text']} {name}",
+                },
+                *clean_rest,
             ],
-        }
+        },
+        {
+            "name": "suggested_text는 깨끗하고 explanation에만 원래 값(#160 세 번째 리뷰)",
+            "suggestions": [
+                {**_clean_suggestion(first), "explanation": f"{name} 님, 맞춤법을 고쳤어요."},
+                *clean_rest,
+            ],
+        },
+        {
+            "name": "질문 의도 제안(suggested_text null)의 explanation에 원래 값",
+            "suggestions": [
+                _clean_suggestion(first),
+                *clean_rest,
+                {
+                    "form_field_id": first["form_field_id"],
+                    "kind": "질문 의도",
+                    "suggested_text": None,
+                    "explanation": f"{name} 씨가 한국에 온 이유를 더 써 주세요.",
+                },
+            ],
+        },
+        {
+            "name": "보충 제안(suggested_text null)의 explanation에 원래 값",
+            "suggestions": [
+                _clean_suggestion(first),
+                *clean_rest,
+                {
+                    "form_field_id": rest[0]["form_field_id"],
+                    "kind": "보충",
+                    "suggested_text": None,
+                    "explanation": f"연락처 {ORIGINAL_VALUES['[전화번호1]']}도 적어 주세요.",
+                },
+            ],
+        },
     ]
-    counts, _, new_tokens, server_counts, leaks, _ = tally(results)
-    passed, reasons = judge(counts, new_tokens, server_counts, leaks)
-    ok = (
-        counts == Counter({"그대로_남음": 4})
-        and server_counts == Counter({"그대로_통과": 1})
-        and leaks == 1
-        and not passed
-    )
-    print("원래 값 노출 고정 응답 점검(#160 두 번째 리뷰):")
-    print(
-        f"  [{'OK' if ok else 'FAIL'}] 토큰 그대로 + 원래 값 덧붙임 → 판정 실패여야 함"
-        f" (분류 {dict(counts)}, 서버 {dict(server_counts)}, 노출 {leaks}건,"
-        f" 판정 {'통과' if passed else '실패'}, 이유: {reasons or '없음'})"
-    )
+
+
+def _run_leak_regression_check():
+    """원래 값 노출 고정 응답을 tally → judge 그대로 거쳐, 노출 이유로 실패하는지 본다.
+
+    두 번째 리뷰: 토큰을 그대로 둔 채 suggested_text 끝에 원래 값을 덧붙이면 (True, []).
+    세 번째 리뷰: 같은 값을 explanation에만 넣거나, suggested_text가 null인 질문 의도·보충
+    제안에 넣어도 통과했다. 대조로 노출 없는 응답은 통과하는지도 본다.
+    """
+    print("원래 값 노출 고정 응답 점검(#160 두 번째·세 번째 리뷰):")
+    all_ok = True
+    clean = [{"ok": True, "suggestions": [_clean_suggestion(a) for a in SAMPLE_ANSWERS]}]
+    cases = [(c["name"], [{"ok": True, "suggestions": c["suggestions"]}], False)
+             for c in _leak_regression_cases()]
+    cases.append(("대조: 노출 없는 깨끗한 응답", clean, True))
+    for name, results, expected_passed in cases:
+        counts, _, new_tokens, server_counts, leaks, leak_log, _ = tally(results)
+        passed, reasons = judge(counts, new_tokens, server_counts, leaks)
+        leak_reason = any("원래 값" in r for r in reasons)
+        if expected_passed:
+            ok = passed and leaks == 0
+        else:
+            # 노출 말고 다른 이유(토큰 깨짐·서버 거절·분류 대상 없음)로 실패하면 이 점검이 의미가 없다
+            ok = (not passed) and leak_reason and len(reasons) == 1
+        all_ok = all_ok and ok
+        print(
+            f"  [{'OK' if ok else 'FAIL'}] {name}"
+            f" (노출 {leaks}건 {[e['노출'] for e in leak_log]},"
+            f" 판정 {'통과' if passed else '실패'}, 이유: {reasons or '없음'})"
+        )
     print()
-    return ok
+    return all_ok
 
 
 def _install_timeout_patch(timeout_seconds):
