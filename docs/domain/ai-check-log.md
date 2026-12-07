@@ -115,3 +115,10 @@
 | 2026-11-30 | 박승목 | `DATA-MODEL.md` 55행 (t45, PR #148) | `form_field.prior_info_key` 설명이 삭제된 `prior_info` 테이블(`prior_info.info_key`)을 아직 가리킨다고 지적 | 55행에 `prior_info.info_key`가 남아 있었음 | 채택 | 서버 미저장 결정(2026-11-17)으로 그 테이블이 없으므로 "브라우저에만 있는 사전 정보의 종류"로 고침 |
 | 2026-12-03 | 박승목 | `REVIEW-PRIVACY-API.md` 71·91행 (t61, PR #162) | ⑤ 다시 검사가 OCR 마스킹과 같은 규칙 한 벌(`masking.py` `detect_pii`)을 쓴다고 문서에 적혀 있음 | 서버 코드(`review.py` `_has_pii`)는 `privacy.py` `_PATTERNS`의 값 모양 규칙만 쓰고 `detect_pii`의 라벨 규칙은 쓰지 않음 | 채택 | 문서를 실제 코드에 맞춤 |
 | 2026-12-03 | 박승목 | R7과 US-05 인수 조건 문구 (t61, PR #162 본문) | R7 문구 후보 2개와 US-05 인수 조건 후보를 제안 | 서버는 '유지'를 골라도 원문 대신 토큰을 보냄(`l3-masking.md` 60~68행). R7과 US-05 문구에는 아직 반영되지 않음 | 보류 | 팀이 정할 일이라 PR #162 본문에 제안만 남김 |
+
+## 9주차 - t59 (review e2e 점검)
+
+| 날짜 | 쓴 사람 | 어디서 | AI가 말한 것 | 확인 결과 | 채택/보류 | 이유 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-07 | 이효상 (Claude 실행) | `scripts/t59_e2e_flow.py` 되돌리기(④) 순서 | 지시받은 순서(review:start → 검토 요청 → 최종 확인 → 되돌리기 → …)를 한 작성 건에 그대로 실행하면, `:complete`가 `status`를 `성공`으로 바꾼 뒤라 이어지는 `:revert`가 항상 409가 되어 "되돌린 뒤 다시 검토" 이후 단계를 더 보여줄 수 없다고 판단 — Draft A(지시 순서 그대로, 막히는 지점까지)와 Draft B(되돌리기가 실제로 성공하는 `status=수정` 시점에 호출)로 나눠 실행하는 방식을 제안 | `drafts.py:283`(`:revert` 조건에 `status='수정'` 포함)과 `review.py:317-330`(`:complete`가 `status`를 `성공`/`반려`로 반드시 바꿈)을 읽어 확인. 실제로 Draft A에서 `:complete` 뒤 `:revert`를 호출하니 409 `REVERT_NOT_ALLOWED`가 그대로 재현됨(스크립트 A11→A12) | 채택 | 한 작성 건으로 억지로 이어가면 뒤 단계가 전부 막혀 의미 있는 점검이 안 됨. 대신 이 분리 자체가 체크리스트 8행의 기존 전제(검토 단계면 된다)와 다른 새 발견이라 `review-e2e-check.md` 0-1절에 별도로 남김 |
+| 2026-12-07 | 이효상 (Claude 실행) | L1·L3 타임아웃/429/503 재현 방식 | `app.llm._call_gemini`를 통째로 다른 함수로 바꾸는 대신, `urllib.request.urlopen`만 예외(`TimeoutError`/`HTTPError(429)`/`HTTPError(503)`)를 던지게 바꾸고 `_call_gemini`는 원래 구현 그대로 둬서, `_call_gemini` 안의 실제 `except` 절(`llm.py:254`)이 `LLMCallError`로 바꾸는 과정까지 실제로 거치게 하자고 제안 | 기존 `review-e2e-check.md` 4~6행이 이미 "`urlopen`을 모킹"하는 방식을 ⓑ안으로 제시해 둔 것을 확인. `_call_gemini`를 통째로 바꾸면 그 안의 예외 처리 코드 자체는 지나가지 않아 검증 범위가 좁아짐 | 채택 | 서버가 세 가지 원인을 정말 구분 못 하고 502 `LLM_CALL_FAILED` 하나로만 묶는지, 실제 예외 처리 코드 경로로 확인하기 위함(29건 모두 통과, `review-e2e-check.md` 2절 4~6행) |
