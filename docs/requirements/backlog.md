@@ -253,6 +253,7 @@
 - 용어 사전 초기 데이터 작성자 (같은 표)
 - L2 호출 20회 한도를 Gemini 무료 한도에 맞춰 조정할지. 무료 한도는 `확인 필요` (같은 표, 항목 2)
 - 사용 언어가 `vi`가 아닌 사용자의 조건(사전에 그 언어 설명이 없을 때, 사용자 언어별 풀이)을 따로 나눌지. 지금 용어 사전 시드는 `vi`만 있고, 서버는 (`term`, `user.language`)로 찾으며 L2에도 `user.language`를 보낸다 (`glossary.py`, `explanations.py`, PR #158 리뷰)
+- 용어 사전 베트남어 설명 검증: 검토자를 구하지 못해 검증(t69)을 보류했다. 그동안 사전 설명을 어떻게 다룰지는 `미정` ([`glossary-vi-verification-skipped.md`](../decisions/glossary-vi-verification-skipped.md))
 
 ---
 
