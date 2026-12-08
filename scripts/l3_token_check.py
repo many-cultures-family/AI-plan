@@ -1,11 +1,11 @@
-"""L3(app/llm.review_answers) 호출에서 Gemini가 개인정보 토큰을 지키는 비율을
+"""L3(app/llm.review_answers) 호출에서 LLM이 개인정보 토큰을 지키는 비율을
 실제 호출로 측정한다 (`docs/privacy/l3-masking.md` 9절 #5 "Gemini가 토큰을 지키는 비율 — 미확인").
 
 stepping-stone-main/backend의 app 코드를 그대로 불러와 쓴다(프롬프트를 복사하지 않는다).
 STEPPING_STONE_BACKEND 환경 변수로 그 backend 폴더 경로를 받아 sys.path에 넣는다.
 stepping-stone 쪽 파일은 하나도 고치지 않는다 — 이 스크립트는 AI-plan 저장소 안에만 둔다.
 
-불러오는 것은 app.llm(Gemini 호출)·app.privacy(TOKENS, 토큰 모양의 출처)뿐이다.
+불러오는 것은 app.llm(LLM 호출)·app.privacy(TOKENS, 토큰 모양의 출처)뿐이다.
 둘 다 표준 라이브러리만 쓰므로 fastapi·authlib·sqlite 등 서버 전체 의존성을 설치하지
 않아도 돌아간다. 토큰 정규식은 app.review.TOKEN_RE와 같은 재료(privacy.TOKENS)로
 이 파일 안에서 다시 만든다 — app.review를 직접 import해 봤더니 DB 생성이나 환경 변수
@@ -14,8 +14,9 @@ db.connect()가 불리지 않는다), fastapi·authlib까지 깔아야 하는 �
 피하려고 재구성한 규칙을 그대로 쓴다. 대신 `--fake` 실행이 app.review.TOKEN_RE를 불러와
 같은 결과를 내는지 매번 대조한다(`_compare_token_rule_with_review`).
 
-GEMINI_API_KEY·GEMINI_MODEL은 환경 변수로만 읽는다. 이 스크립트는 그 값을 출력·저장하지 않는다.
-GEMINI_MODEL은 앱이 실제 쓰는 값과 같아야 비교가 의미 있다 (현재: gemini-3.5-flash).
+OPENAI_API_KEY·OPENAI_MODEL은 환경 변수로만 읽는다. 이 스크립트는 그 값을 출력·저장하지 않는다.
+OPENAI_MODEL은 앱이 실제 쓰는 값과 같아야 비교가 의미 있다 (현재: gpt-5.4-mini).
+#102(Gemini → OpenAI) 전의 실측은 GEMINI_*·gemini-3.5-flash 기준이다.
 
 app/review.py request_review의 ⑦ 단계(`_keep_suggestion`)가 L3 응답을 받은 뒤 실제로
 거르는 처리다: 제안의 suggested_text 속 대괄호 글자가 그 칸에 보낸 토큰 집합에 전부
@@ -45,14 +46,14 @@ suggested_text가 null인 질문 의도·보충 제안도 건너뛰지 않는다
 
   실제 호출(호출 전 총 횟수를 출력한다. 기본 5회):
     STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend \
-    GEMINI_API_KEY=... GEMINI_MODEL=gemini-3.5-flash \
+    OPENAI_API_KEY=... OPENAI_MODEL=gpt-5.4-mini \
     ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check --runs 5
 
   실제 응답 시간을 보려고 app의 20초 타임아웃보다 길게 기다려야 할 때(--timeout):
     이 스크립트 실행 중에만 urllib.request.urlopen의 timeout을 monkeypatch로 바꾼다.
     stepping-stone 쪽 app/llm.py는 고치지 않는다. 기본값은 app과 같은 20초다.
     STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend \
-    GEMINI_API_KEY=... GEMINI_MODEL=gemini-3.5-flash \
+    OPENAI_API_KEY=... OPENAI_MODEL=gpt-5.4-mini \
     ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check \
       --runs 1 --timeout 120 --max-retries 0
 """
@@ -71,15 +72,15 @@ DEFAULT_RUNS = 5
 DEFAULT_SLEEP = 20.0
 DEFAULT_MAX_RETRIES = 5
 DEFAULT_RETRY_DELAY = 30.0
-EXPECTED_MODEL = "gemini-3.5-flash"
-# app/llm.py _call_gemini의 urlopen(request, timeout=20)과 같은 값. --timeout으로 바꾸면
+EXPECTED_MODEL = "gpt-5.4-mini"
+# app/llm.py _call_llm의 urlopen(request, timeout=20)과 같은 값. --timeout으로 바꾸면
 # 이 스크립트 실행 중에만 monkeypatch로 urlopen의 timeout을 덮어쓴다(app 코드는 안 고침)
 DEFAULT_TIMEOUT = 20.0
 
-# Gemini 무료 등급 쿼터 초과(429)·일시 과부하(503)만 재시도 대상이다. timeout·other는 바로 실패 처리한다
+# API 쿼터 초과(429)·일시 과부하(503)만 재시도 대상이다. timeout·other는 바로 실패 처리한다
 RETRYABLE_CATEGORIES = ("429", "503")
 
-# app/llm.py _call_gemini의 20초 urlopen 타임아웃에 근접하는지 보는 기준(초)
+# app/llm.py _call_llm의 20초 urlopen 타임아웃에 근접하는지 보는 기준(초)
 NEAR_TIMEOUT_SECONDS = 15
 
 
@@ -956,7 +957,7 @@ def _run_leak_regression_check():
 
 
 def _install_timeout_patch(timeout_seconds):
-    """app/llm.py _call_gemini가 쓰는 urllib.request.urlopen(timeout=20) 호출의 타임아웃을
+    """app/llm.py _call_llm이 쓰는 urllib.request.urlopen(timeout=20) 호출의 타임아웃을
     이 스크립트 실행 중에만 바꾼다. llm.py는 `import urllib.request`만 하고 호출할 때마다
     urllib.request.urlopen을 새로 찾아보므로, 여기서 그 전역 urlopen을 감싸 timeout
     인자만 덮어써도 stepping-stone 쪽 파일은 한 글자도 고치지 않는다."""
@@ -970,15 +971,15 @@ def _install_timeout_patch(timeout_seconds):
     _urllib_request.urlopen = _patched_urlopen
 
 
-def _install_fake_gemini():
+def _install_fake_llm():
     state = {"i": 0}
 
-    def fake_call_gemini(prompt, schema=None):
+    def fake_call_llm(prompt, schema=None):
         idx = state["i"] % len(_FAKE_SEQUENCE)
         state["i"] += 1
         return json.dumps(_FAKE_SEQUENCE[idx])
 
-    llm._call_gemini = fake_call_gemini
+    llm._call_llm = fake_call_llm
 
 
 def parse_args(argv):
@@ -1007,7 +1008,7 @@ def parse_args(argv):
     parser.add_argument(
         "--fake",
         action="store_true",
-        help="실제 Gemini 호출 없이 손으로 쓴 가짜 응답 5개로 분류 로직만 검증한다",
+        help="실제 API 호출 없이 손으로 쓴 가짜 응답 5개로 분류 로직만 검증한다",
     )
     parser.add_argument(
         "--timeout",
@@ -1037,11 +1038,11 @@ def main(argv=None):
         if not _run_leak_regression_check():
             print("원래 값 노출 점검에 실패해 --fake를 중단합니다.", file=sys.stderr)
             return 1
-        _install_fake_gemini()
+        _install_fake_llm()
         runs = len(_FAKE_SEQUENCE)
         if args.runs != DEFAULT_RUNS:
             print("--fake 모드는 --runs를 무시하고 가짜 응답 개수(5회)만큼 돌립니다.")
-        print(f"[가짜 응답 모드] 실제 Gemini 호출 없음. 분류 로직 검증 {runs}회 예정\n")
+        print(f"[가짜 응답 모드] 실제 API 호출 없음. 분류 로직 검증 {runs}회 예정\n")
         results = run_calls(runs, 0, 0, 0)
         # 아래 5회 시뮬레이션은 일부러 '깨진' 응답을 섞어 뒀으므로(사라짐·변형됨·복원됨
         # 사례) report()가 찍는 판정은 실패로 나오는 게 정상이다 — 분류 로직이 그 깨진
@@ -1050,25 +1051,25 @@ def main(argv=None):
         report(results)
         return 0
 
-    if not os.environ.get("GEMINI_API_KEY") or not os.environ.get("GEMINI_MODEL"):
+    if not os.environ.get("OPENAI_API_KEY") or not os.environ.get("OPENAI_MODEL"):
         print(
-            "GEMINI_API_KEY 또는 GEMINI_MODEL 환경 변수가 없습니다. "
+            "OPENAI_API_KEY 또는 OPENAI_MODEL 환경 변수가 없습니다. "
             "이 스크립트는 그 값을 출력·저장하지 않으니 호출 전에 셸에서 설정하세요.",
             file=sys.stderr,
         )
         return 1
 
-    model = os.environ["GEMINI_MODEL"]
+    model = os.environ["OPENAI_MODEL"]
     if model != EXPECTED_MODEL:
         print(
-            f"주의: GEMINI_MODEL이 앱이 쓰는 값('{EXPECTED_MODEL}')과 다릅니다. "
+            f"주의: OPENAI_MODEL이 앱이 쓰는 값('{EXPECTED_MODEL}')과 다릅니다. "
             "비교가 어긋날 수 있습니다.",
             file=sys.stderr,
         )
 
     print(f"모델: {model}")
     print(
-        f"총 {args.runs}회 Gemini 호출 예정"
+        f"총 {args.runs}회 OpenAI 호출 예정"
         f" (호출마다 서술형 칸 {len(SAMPLE_ANSWERS)}개를 한 번에 검토,"
         f" 호출 사이 {args.sleep}초 대기, 429/503은 최대 {args.max_retries}회 재시도)\n"
     )
