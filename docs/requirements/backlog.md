@@ -32,7 +32,7 @@
 - [ ] (권한) 작성 건은 올린 본인만 볼 수 있고, 로그인하지 않은 사용자는 올릴 수 없다.
 
 ### 미확정
-- 허용 파일 형식(PDF·PNG·JPG)과 상한(10MB·10페이지)을 넘는 파일을 거절할지. 제안서에 근거 없음
+- 허용 파일 형식(PDF·PNG·JPG)과 상한(10MB·10페이지)을 넘는 파일을 거절할지. 제안서에 근거 없음. 결정: 파일 상한 없음 (2026-12-08). 허용 파일 형식이 이 결정에 들어가는지는 확인 필요
 
 ---
 
@@ -194,7 +194,7 @@
 - 우선순위: 필수
 - 관련 기능: F-04 (제안서 v2 Ⅳ-11)
 - 경로: 정상
-- 관련 상태 전이: 상태는 `수정` 유지 (`03` 3-2 ④ 가상 작성). 진행 단계 `prior_info` → `writing` (`VIRTUAL-FORM-API.md` 항목 2, "단계 전이 정리" ①). 불일치 표시는 `writing` 단계 안에서 브라우저가 계산하며 단계를 바꾸지 않는다 (`VIRTUAL-FORM-API.md` 공통 규칙). 불일치 0개(또는 사용자가 차이 확인)는 `수정` → `성공`의 R9 조건 중 하나로 `REVIEW-PRIVACY-API.md` 항목 5에서 쓰인다. `mvp-scope.md` 17행의 "검토완료 → 작성완료"를 이 스토리의 전이로 둘지는 `확인 필요` (지금 문서에서 `review` 다음 전이는 `REVIEW-PRIVACY-API.md` 항목 5의 `review` → `성공`·`반려`이고, 그 항목의 기능 ID는 F-06·F-07이다)
+- 관련 상태 전이: 상태는 `수정` 유지 (`03` 3-2 ④ 가상 작성). 진행 단계 `prior_info` → `writing` (`VIRTUAL-FORM-API.md` 항목 2, "단계 전이 정리" ①). 불일치 표시는 `writing` 단계 안에서 브라우저가 계산하며 단계를 바꾸지 않는다 (`VIRTUAL-FORM-API.md` 공통 규칙). 불일치 0개(또는 사용자가 차이 확인)는 `수정` → `성공`의 R9 조건 중 하나로 `REVIEW-PRIVACY-API.md` 항목 5에서 쓰인다. 결정: US-08에는 상태 전이가 없다 (2026-12-08). `mvp-scope.md` 17행의 "검토완료 → 작성완료"는 이 스토리의 전이로 두지 않는다 (지금 문서에서 `review` 다음 전이는 `REVIEW-PRIVACY-API.md` 항목 5의 `review` → `성공`·`반려`이고, 그 항목의 기능 ID는 F-06·F-07이다)
 - LLM 관여: 아니오
 - 관련 이슈: 확인 필요
 
@@ -214,7 +214,6 @@
 
 ### 미확정
 - 초안 스토리를 버린 이유(연결한 전이와 스토리 핵심인 불일치 표시가 서로 다른 전이에 해당함)가 이 초안에서 풀렸는지 (`ai-check-log.md` '2주차 - 1')
-- `mvp-scope.md` 17행의 F-04 전이 "사전정보입력완료 → 작성중, 검토완료 → 작성완료" 중 뒤의 것을 F-04에 둘지 (위 관련 상태 전이)
 - `VIRTUAL-FORM-API.md` 서버 미저장 개정 확인 (원래 담당 이효상, 같은 문서 "아직 정하지 못한 것")
 - `VIRTUAL-FORM-API.md` 항목 1에 더한 위치 값 4개·`document.page_count`·항목 3을 받아들일지 (같은 문서 "아직 정하지 못한 것")
 
@@ -249,12 +248,14 @@
 - `docs/interview/mvp-assumptions-questions.md` H5
 - `stepping-stone/backend/tests/test_f05_glossary.py`, `stepping-stone/backend/tests/test_f05_explanations.py`
 
+### 결정
+- 사용 언어가 `vi`가 아닌 사용자의 조건(사전에 그 언어 설명이 없을 때, 사용자 언어별 풀이)을 따로 나눌지: 결정: 다른 언어는 나중에 (2026-12-08). 지금 용어 사전 시드는 `vi`만 있고, 서버는 (`term`, `user.language`)로 찾으며 L2에도 `user.language`를 보낸다 (`glossary.py`, `explanations.py`, PR #158 리뷰)
+- 용어 사전 베트남어 설명 검증: 검토자를 구하지 못해 검증(t69)을 보류했다. 결정: 사전 검증 없이 사용(데모 한정) (2026-12-08, [`glossary-vi-verification-skipped.md`](../decisions/glossary-vi-verification-skipped.md) 4절 A안)
+
 ### 미확정
 - 쉬운 한국어(`ko`) 설명을 함께 둘지 (`WORD-EXPLAIN-API.md` "팀 확인이 필요한 것")
 - 용어 사전 초기 데이터 작성자 (같은 표)
 - L2 호출 20회 한도를 Gemini 무료 한도에 맞춰 조정할지. 무료 한도는 `확인 필요` (같은 표, 항목 2)
-- 사용 언어가 `vi`가 아닌 사용자의 조건(사전에 그 언어 설명이 없을 때, 사용자 언어별 풀이)을 따로 나눌지. 지금 용어 사전 시드는 `vi`만 있고, 서버는 (`term`, `user.language`)로 찾으며 L2에도 `user.language`를 보낸다 (`glossary.py`, `explanations.py`, PR #158 리뷰)
-- 용어 사전 베트남어 설명 검증: 검토자를 구하지 못해 검증(t69)을 보류했다. 그동안 사전 설명을 어떻게 다룰지는 `미정` ([`glossary-vi-verification-skipped.md`](../decisions/glossary-vi-verification-skipped.md))
 
 ---
 
