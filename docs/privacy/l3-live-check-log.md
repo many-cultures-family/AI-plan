@@ -68,3 +68,18 @@
 - 토큰 보존률 100%(6회, 입력 토큰 42개 전부 그대로_남음), 원래 값(이름·전화번호·주소 등) 노출 0건 — `suggested_text`·`explanation` 어디에도 원래 값이 그대로 드러나지 않음
 - 앱 타임아웃(20초, `app/llm.py` `_call_gemini`의 `urlopen(timeout=20)`) 기준으로 보면 6회 중 1회(20.7초, 약 17%)가 이를 넘었고, 15초 이상 걸린 호출은 6회 중 2회 — 앱 기본 타임아웃을 그대로 쓰면 검토 요청 일부가 실패할 수 있어 타임아웃 값 검토가 필요함
 - 02:47~03:03 새벽 시도의 전부 실패는 이번 결과로 볼 때 Gemini 서버 과부하(503)에 의한 것으로 확인됨 — 토큰이 새어나가는 문제는 아니었음
+
+## 2026-12-08 OpenAI 재측정 (t75) — 미실행, 스크립트만 준비
+
+- 관련: `docs/decisions/llm-provider-and-open-items.md` 안건 1-g "위 측정(L1 재현, L3 토큰 보존)을 OpenAI로 다시 잴지, 언제" → "t75 실측"으로 결정. 같은 문서가 Gemini 기준 결과는 "OpenAI 재측정(t75) 전까지 효력이 없다"고 적어 둠
+- 스크립트: `scripts/l3_token_check_openai.py` — 위 Gemini 측정에 쓴 `scripts/l3_token_check.py`의 분류·집계·판정 로직(`classify_field`·`tally`·`judge`·`report`)을 그대로 불러와 쓰고, `app.llm._call_gemini`(HTTP 호출 부분)만 OpenAI를 부르는 함수로 바꿔치기한다. 입력 샘플(`SAMPLE_ANSWERS`)·지표(토큰 4분류·새_토큰_생성·서버 ⑦ 필터·원래_값_노출)는 Gemini 측정과 완전히 같다 — 비교 가능하게 하려고 손대지 않았다
+- 이 Mac에서 이번에 한 것: 이 저장소 작성자 환경에 `OPENAI_API_KEY`가 없어 **실제 호출은 하지 않았다**. `STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend python3 -m scripts.l3_token_check_openai --runs 1`로 키 없이 돌려 "환경 변수가 없다"는 안내와 함께 종료 코드 1로 끝나는 것만 확인함(정상 동작) — 네트워크 호출·분류 로직 자체는 검증하지 못했다(`--fake` 경로는 base 스크립트 것을 그대로 쓸 수 있으나 OpenAI 패치 쪽은 가짜 응답 경로가 없음, 필요하면 추가 작업)
+- 실행 방법(키가 있는 사람이 이어서 실측):
+  ```bash
+  STEPPING_STONE_BACKEND=~/Desktop/stepping-stone-main/backend \
+  OPENAI_API_KEY=... OPENAI_MODEL=gpt-5.4-mini \
+  ~/Desktop/stepping-stone/backend/.venv/bin/python -m scripts.l3_token_check_openai --runs 5
+  ```
+- 모델은 `llm-provider-and-open-items.md` 1-b 결정값 `gpt-5.4-mini`를 쓴다(스크립트가 다른 값이면 경고만 하고 막지는 않음)
+- 응답 형식 강제: Gemini `responseSchema`(대문자 type·`nullable`)는 OpenAI가 그대로 받지 않아, 같은 내용을 OpenAI Structured Outputs(소문자 type, strict 모드) 형식으로 스크립트 안에서 다시 씀 — 실제 호출로 이 스키마가 그대로 통과하는지는 아직 **확인 필요**(미실행)
+- 결과가 나오면 위 2026-12-07 Gemini 표와 같은 칸(모델·타임아웃·호출 횟수·성공/실패·토큰 분류·새_토큰_생성·서버 ⑦ 필터·원래_값_노출)으로 이 파일에 이어서 적는다
