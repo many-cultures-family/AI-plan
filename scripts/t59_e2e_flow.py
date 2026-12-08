@@ -143,6 +143,54 @@ def list_count_check(key, expected_count):
     return check
 
 
+ZERO_COUNTS = {
+    "remaining_required": 0,
+    "unacknowledged_mismatches": 0,
+    "undecided_suggestions": 0,
+    "undecided_privacy": 0,
+}
+
+
+def l3_not_called(before):
+    """고정 L3 응답이 불린 횟수가 요청 전과 같은지 본다."""
+    if L3_CALLS["n"] != before:
+        return False, f"L3 호출 {L3_CALLS['n'] - before}번 (0번이어야 함)"
+    return True, "L3 호출 0번"
+
+
+def draft_db_row(draft_id):
+    """응답에 없는 review_count·reviewed_at을 임시 DB에서 직접 읽는다."""
+    conn = db.connect()
+    try:
+        return dict(
+            conn.execute("SELECT review_count, reviewed_at FROM draft WHERE id = ?", (draft_id,)).fetchone()
+        )
+    finally:
+        conn.close()
+
+
+def state_check(client, draft_id, status, step):
+    """GET /api/drafts로 작성 건의 status·step이 기대와 같은지 본다."""
+    row = draft_state(client, draft_id)
+    if not row or row["status"] != status or row["step"] != step:
+        return False, f"작성 건 상태 {row and (row['status'], row['step'])}, 기대 ({status}, {step})"
+    return True, f"작성 건 상태 {status}/{step}"
+
+
+def prepare_review_draft(client, pdf_bytes):
+    """업로드 → 인식 → L1 → 확정 → 작성 시작 → review:start까지 마친 작성 건을 만든다(준비 단계라 판정에 넣지 않음)."""
+    draft_id = client.post(
+        "/api/drafts", files={"file": ("sample_form.pdf", pdf_bytes, "application/pdf")}
+    ).json()["draft"]["id"]
+    client.post(f"/api/drafts/{draft_id}/document:recognize")
+    fields = client.post(f"/api/drafts/{draft_id}/fields:infer").json()["fields"]
+    client.post(f"/api/drafts/{draft_id}/fields:confirm")
+    client.post(f"/api/drafts/{draft_id}/writing:start")
+    res = client.post(f"/api/drafts/{draft_id}/review:start")
+    assert res.status_code == 200, f"준비 실패: review:start {res.status_code} {res.text}"
+    return draft_id, fields
+
+
 def draft_state(client, draft_id):
     """GET /api/drafts로 작성 건의 현재 status·step을 서버에서 직접 받아온다(응답에 안 들어있을 때용)."""
     rows = client.get("/api/drafts").json()["drafts"]
@@ -278,11 +326,18 @@ L1_FIELDS = [
 
 _BRACKET_RE = re.compile(r"\[[^\[\]]*\]")
 
+# 고정 L3 응답이 불린 횟수. "L3를 부르지 않음"을 상태 코드가 아니라 호출 횟수로 확인한다
+L3_CALLS = {"n": 0}
+
+# 이 값이 있으면 고정 L1 응답이 L1_FIELDS 대신 이 목록을 돌려준다(Draft F: 서술형 칸이 모두 선택 칸인 경우)
+L1_OVERRIDE = {"fields": None}
+
 
 def fake_call_llm(prompt, schema=None):
     """L1·L3 고정 응답. L3는 프롬프트에 그대로 실린 답변 목록 JSON을 다시 읽어
     보낸 토큰을 그대로 지킨 제안을 만든다 (별도 상태 없이 프롬프트만으로 결정)."""
     if schema is llm.REVIEW_RESPONSE_SCHEMA:
+        L3_CALLS["n"] += 1
         marker = "답변 목록:\n"
         answers = json.loads(prompt[prompt.index(marker) + len(marker):])
         suggestions = []
@@ -310,7 +365,7 @@ def fake_call_llm(prompt, schema=None):
         return json.dumps(suggestions, ensure_ascii=False)
     if schema is llm.EXPLAIN_SCHEMA:
         raise AssertionError("이 스크립트는 L2(explain_text)를 부르지 않는다")
-    return json.dumps(L1_FIELDS, ensure_ascii=False)
+    return json.dumps(L1_OVERRIDE["fields"] or L1_FIELDS, ensure_ascii=False)
 
 
 REAL_CALL_LLM = llm._call_llm
@@ -670,6 +725,116 @@ def main():
             "D-503", "L3 503 재현", "POST", f"/api/drafts/{draft_d}/review:request", res, 502,
             "502 LLM_CALL_FAILED — timeout·429·503 모두 같은 코드 하나, L1과 동일",
             expect_code="LLM_CALL_FAILED",
+        )
+
+        # ── Draft E: 검토 요청·최종 확인 거절 경우 (REVIEW-PRIVACY-API.md 항목 3·5) ──
+        print("\n" + "=" * 70)
+        print("Draft E — REVIEW_NOT_DONE / ANSWER_EMPTY / PII_REMAINING (L3 호출 없음은 호출 횟수로 확인)")
+        print("=" * 70)
+
+        draft_e, fields_e = prepare_review_draft(client, pdf_bytes)
+        e_required = next(f for f in fields_e if f["label"] == "휴직 사유")["id"]
+        e_optional = next(f for f in fields_e if f["label"] == "하고 싶은 말")["id"]
+        print(f"  (Draft E={draft_e} 준비 완료, step=review, reviewed_at 없음)")
+
+        res = client.post(f"/api/drafts/{draft_e}:complete", json=ZERO_COUNTS)
+        record(
+            "E1", "검토 이력 없이 최종 확인(:complete)", "POST", f"/api/drafts/{draft_e}:complete", res, 409,
+            "409 REVIEW_NOT_DONE (reviewed_at 없음), 상태는 수정 그대로",
+            expect_code="REVIEW_NOT_DONE",
+            check=lambda body: state_check(client, draft_e, "수정", "review"),
+        )
+
+        answers_e_empty = [
+            {"form_field_id": e_required, "masked_text": "   ", "tokens": []},
+            {"form_field_id": e_optional, "masked_text": "", "tokens": []},
+        ]
+        before = L3_CALLS["n"]
+        res = client.post(f"/api/drafts/{draft_e}/review:request", json={"answers": answers_e_empty})
+        record(
+            "E2", "필수 서술형 칸이 공백뿐인 검토 요청", "POST", f"/api/drafts/{draft_e}/review:request", res, 400,
+            "400 ANSWER_EMPTY, L3 호출 없음",
+            expect_code="ANSWER_EMPTY",
+            check=lambda body: l3_not_called(before),
+        )
+
+        answers_e_pii = [
+            {"form_field_id": e_required, "masked_text": "제 연락처는 010-1234-5678입니다.", "tokens": []},
+            {"form_field_id": e_optional, "masked_text": "", "tokens": []},
+        ]
+        before = L3_CALLS["n"]
+        res = client.post(f"/api/drafts/{draft_e}/review:request", json={"answers": answers_e_pii})
+
+        def pii_check(body):
+            field_ids = body.get("detail", {}).get("field_ids") if isinstance(body, dict) else None
+            if field_ids != [e_required]:
+                return False, f"field_ids {field_ids}, 기대 [{e_required}]"
+            return l3_not_called(before)
+
+        record(
+            "E3", "개인정보(전화번호)가 남은 검토 요청", "POST", f"/api/drafts/{draft_e}/review:request", res, 422,
+            f"422 PII_REMAINING, field_ids=[{e_required}], L3 호출 없음",
+            expect_code="PII_REMAINING",
+            check=pii_check,
+        )
+
+        # ── Draft F: 서술형 칸이 모두 선택 칸인 작성 건 — 모두 비우면 L3 없이 검토 완료, 그 뒤 반려 ──
+        print("\n" + "=" * 70)
+        print("Draft F — 서술형 칸 2개를 모두 선택 칸으로 둔 고정 L1 응답(휴직 사유 required=False)")
+        print("=" * 70)
+
+        L1_OVERRIDE["fields"] = [
+            {**f, "required": False} if f["format_code"] == "long_text" else f for f in L1_FIELDS
+        ]
+        try:
+            draft_f, fields_f = prepare_review_draft(client, pdf_bytes)
+        finally:
+            L1_OVERRIDE["fields"] = None
+        f_long = [f["id"] for f in fields_f if f["format_code"] == "long_text"]
+        print(f"  (Draft F={draft_f} 준비 완료, 서술형 칸 {f_long} 모두 선택 칸, step=review)")
+
+        answers_f = [{"form_field_id": fid, "masked_text": "", "tokens": []} for fid in f_long]
+        count_before = draft_db_row(draft_f)["review_count"]
+        before = L3_CALLS["n"]
+        res = client.post(f"/api/drafts/{draft_f}/review:request", json={"answers": answers_f})
+
+        def all_optional_check(body):
+            if body != {"suggestions": []}:
+                return False, f"응답이 빈 배열이 아님: {body}"
+            ok, reason = l3_not_called(before)
+            if not ok:
+                return ok, reason
+            row = draft_db_row(draft_f)
+            if row["review_count"] != count_before:
+                return False, f"review_count {count_before} → {row['review_count']} (늘면 안 됨)"
+            if not row["reviewed_at"]:
+                return False, "reviewed_at이 비어 있음"
+            return True, (
+                f"{reason}, review_count {count_before} → {row['review_count']}(DB 직접 확인), "
+                f"reviewed_at={row['reviewed_at']}"
+            )
+
+        record(
+            "F1", "모두 빈 선택 칸인 검토 요청", "POST", f"/api/drafts/{draft_f}/review:request", res, 200,
+            '200 {"suggestions": []}, L3 호출 없음, review_count 그대로, reviewed_at 채워짐',
+            check=all_optional_check,
+        )
+
+        res = client.post(
+            f"/api/drafts/{draft_f}:complete",
+            json={**ZERO_COUNTS, "undecided_suggestions": 1},
+        )
+
+        def reject_check(body):
+            draft = body.get("draft", {}) if isinstance(body, dict) else {}
+            if draft.get("status") != "반려" or draft.get("reject_reason") != "CONDITION_UNMET":
+                return False, f"응답 draft {draft}"
+            return state_check(client, draft_f, "반려", "review")
+
+        record(
+            "F2", "조건 미충족 최종 확인(undecided_suggestions=1)", "POST", f"/api/drafts/{draft_f}:complete", res, 200,
+            "200, status=반려, reject_reason=CONDITION_UNMET",
+            check=reject_check,
         )
 
     # ── 요약 ──────────────────────────────────────────────────────────
