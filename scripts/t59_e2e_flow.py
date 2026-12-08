@@ -2,7 +2,7 @@
 
 stepping-stone-main(읽기 전용) 서버 코드를 그대로 불러와 로그인된 TestClient로 실제 API를
 순서대로 호출한다. 실제로 호출하는 것: 로그인(가짜 Google 콜백), 업로드, EasyOCR 인식·마스킹,
-가상 작성 화면 API. 고정 응답으로 바꾸는 것: app.llm._call_gemini(L1·L3)만. 실제 Gemini는
+가상 작성 화면 API. 고정 응답으로 바꾸는 것: app.llm._call_llm(L1·L3)만. 실제 OpenAI API는
 부르지 않는다.
 
 실행 (STEPPING_STONE_BACKEND으로 stepping-stone-main/backend 경로를 바꿀 수 있다.
@@ -57,9 +57,9 @@ os.environ["UPLOAD_DIR"] = str(TMP_DIR / "uploads")
 os.environ["GOOGLE_CLIENT_ID"] = "t59-e2e-fake-client-id"
 os.environ["GOOGLE_CLIENT_SECRET"] = "t59-e2e-fake-client-secret"
 os.environ["GOOGLE_REDIRECT_URI"] = "http://localhost:5173/api/auth/google/callback"
-# L1·L3 실패 모드 재현(③)에서만 쓴다. 값은 가짜이고, 실제 Gemini는 부르지 않는다 (urlopen을 모킹한다)
-os.environ["GEMINI_API_KEY"] = "t59-e2e-fake-key-not-real"
-os.environ["GEMINI_MODEL"] = "t59-e2e-fake-model-not-real"
+# L1·L3 실패 모드 재현(③)에서만 쓴다. 값은 가짜이고, 실제 OpenAI API는 부르지 않는다 (urlopen을 모킹한다)
+os.environ["OPENAI_API_KEY"] = "t59-e2e-fake-key-not-real"
+os.environ["OPENAI_MODEL"] = "t59-e2e-fake-model-not-real"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -279,7 +279,7 @@ L1_FIELDS = [
 _BRACKET_RE = re.compile(r"\[[^\[\]]*\]")
 
 
-def fake_call_gemini(prompt, schema=None):
+def fake_call_llm(prompt, schema=None):
     """L1·L3 고정 응답. L3는 프롬프트에 그대로 실린 답변 목록 JSON을 다시 읽어
     보낸 토큰을 그대로 지킨 제안을 만든다 (별도 상태 없이 프롬프트만으로 결정)."""
     if schema is llm.REVIEW_RESPONSE_SCHEMA:
@@ -313,35 +313,35 @@ def fake_call_gemini(prompt, schema=None):
     return json.dumps(L1_FIELDS, ensure_ascii=False)
 
 
-REAL_CALL_GEMINI = llm._call_gemini
+REAL_CALL_LLM = llm._call_llm
 
 
 def call_with_urlopen_exception(exc_factory):
-    """llm._call_gemini를 원래 구현으로 되돌리고, urllib.request.urlopen만 지정한 예외를
-    던지게 바꾼 채로 블록을 실행한다. _call_gemini 안의 except 절이 실제로 LLMCallError로
+    """llm._call_llm을 원래 구현으로 되돌리고, urllib.request.urlopen만 지정한 예외를
+    던지게 바꾼 채로 블록을 실행한다. _call_llm 안의 except 절이 실제로 LLMCallError로
     바꾸는지(원인 종류와 상관없이 502 LLM_CALL_FAILED 하나로 응답하는지) 확인하기 위함이다."""
 
     class _Ctx:
         def __enter__(self):
-            llm._call_gemini = REAL_CALL_GEMINI
+            llm._call_llm = REAL_CALL_LLM
             self._orig_urlopen = urllib.request.urlopen
             urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(exc_factory())
             return self
 
         def __exit__(self, *exc):
             urllib.request.urlopen = self._orig_urlopen
-            llm._call_gemini = fake_call_gemini
+            llm._call_llm = fake_call_llm
             return False
 
     return _Ctx()
 
 
 def http_error(code, reason):
-    return lambda: urllib.error.HTTPError("https://fake-gemini.invalid", code, reason, {}, io.BytesIO(b""))
+    return lambda: urllib.error.HTTPError("https://fake-llm.invalid", code, reason, {}, io.BytesIO(b""))
 
 
 def main():
-    llm._call_gemini = fake_call_gemini
+    llm._call_llm = fake_call_llm
     pdf_bytes = make_sample_pdf()
 
     with TestClient(app) as client:
@@ -590,7 +590,7 @@ def main():
 
         # ── Draft C: L1(fields:infer) 실패 모드 — timeout / 429 / 503 ──────
         print("\n" + "=" * 70)
-        print("Draft C — L1(fields:infer) 실패 모드: _call_gemini 안 urlopen이 예외를 던지게 함")
+        print("Draft C — L1(fields:infer) 실패 모드: _call_llm 안 urlopen이 예외를 던지게 함")
         print("=" * 70)
 
         res = client.post(
@@ -604,7 +604,7 @@ def main():
             res = client.post(f"/api/drafts/{draft_c}/fields:infer")
         record(
             "C-timeout", "L1 타임아웃 재현", "POST", f"/api/drafts/{draft_c}/fields:infer", res, 502,
-            "502 LLM_CALL_FAILED (urlopen이 TimeoutError를 던지면 _call_gemini가 LLMCallError로 바꾼다)",
+            "502 LLM_CALL_FAILED (urlopen이 TimeoutError를 던지면 _call_llm이 LLMCallError로 바꾼다)",
             expect_code="LLM_CALL_FAILED",
         )
 
@@ -626,7 +626,7 @@ def main():
 
         # ── Draft D: L3(review:request) 실패 모드 — timeout / 429 / 503 ────
         print("\n" + "=" * 70)
-        print("Draft D — L3(review:request) 실패 모드: _call_gemini 안 urlopen이 예외를 던지게 함")
+        print("Draft D — L3(review:request) 실패 모드: _call_llm 안 urlopen이 예외를 던지게 함")
         print("=" * 70)
 
         res = client.post(
