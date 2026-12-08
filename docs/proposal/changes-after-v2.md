@@ -38,7 +38,7 @@
 | LLM 제공자를 Gemini에서 OpenAI로, 모델 gpt-5.4-mini | `llm-provider-and-open-items.md` 13~17행, 125행. `stepping-stone` PR #102 병합(`081ed29`) | v2와 일치 (v2는 제공자·모델 이름을 쓰지 않았다) |
 | 호출 한도: 재분석 3회, L2 20회, L3 5회 | `docs/DATA-MODEL.md` 39행, `WORD-EXPLAIN-API.md` 50행, `REVIEW-PRIVACY-API.md` 76행, `llm-provider-and-open-items.md` 199행 | v2와 일치 (v2에 횟수 없음) |
 | L2는 서버 용어 사전 설명을 먼저 보여 주고 '이해하지 못함'일 때만 LLM 호출 | `WORD-EXPLAIN-API.md` 16행 | v2와 일치 (Ⅳ-11 F-05, Ⅳ-13 L2) |
-| US-08 인수 조건 확정 | `docs/requirements/backlog.md` 201~203행(main에는 아직 "(팀이 직접 작성)"). 확정 문구는 PR #168에 있고 2026-12-08 현재 병합 전 | v2와 일치 (v2에 인수 조건 없음) |
+| US-08 인수 조건 확정 | `docs/requirements/backlog.md` 202~205행 (팀 확정 2026-12-08, PR #168 병합) | v2와 일치 (v2에 인수 조건 없음) |
 | US-09 인수 조건 | `backlog.md` 236행 (2026-12-03 t72 AI 초안, 팀 확인 전이라고 적혀 있음) | v2와 일치 (v2에 인수 조건 없음). 확정 아님 |
 | 사용 언어는 `vi` 전제 (US-09 초안의 전제, 팀 확인 전) | `backlog.md` 237~238행, 255행 | v2와 일치 (Ⅳ-10 예시 사용자가 베트남어를 고름). 다만 Ⅶ-18 고객 요청 2 "우선 지원할 언어"의 답은 이 저장소에서 확인하지 못했다 |
 
